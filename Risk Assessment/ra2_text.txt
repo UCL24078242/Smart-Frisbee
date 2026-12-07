@@ -1,0 +1,439 @@
+   Risk Assessment
+
+
+                                                                                    Summary
+
+Reference: RA140082/1                                                                                                                                    Sign-off Status: Planning
+
+
+Date Created:                 26/10/2026                                                       Confidential?                               No
+
+
+Assessment Title:             3rd Year Project: Smart Instrumented Frisbee
+
+
+Assessment Outline:           The project is the individual 3rd-Year engineering project focusing on developing an instrumented disc for use in ultimate frisbee. The disc would be
+                              capable of gathering the disc attitude such as speed throughout flight, disc wobble, and disc spin rate (up to 7000°/s) and spatial flight tracking.
+
+Area Responsible (for management of risks)                                                     Location of Risks                                            On-Site
+
+ Division, School, Faculty,       Faculty of Engineering Sciences                               Building:                    Malet Place Engineering Building
+Institute:
+ Department:                      Dept of Electronic & Electrical Eng                           Area:                        Ground and Above
+
+ Group/Unit:                      All Groups/Units                                              Sub Area:                    Lecture Theatre/Teaching Space
+
+
+Further Location              Project Lab room 6.12 of the Malet Place Engineering Building
+Information:
+
+
+Is additional GM or HG
+                               Click SELECT to change ONLY if this is a GMM Class 2, GMM Class 3, HG2, HG3, GM animals or GM plants risk assessment
+approval required?
+Only relevant to
+specialist biological
+risk assessments
+(GMM2, GMM3, HG2,
+HG3, GM animals, GM
+plants) except GMM
+class 1.:
+
+Assessment                                                                                     Review or
+                              26/10/2026                                                                                26/10/2027
+Start Date:                                                                                    End Date:
+
+                                       GMM Class 2, GMM
+Country Location:
+                                       Class 3 or Hazard
+                                       Group 3 Risk
+                                       Assessment :
+
+
+Relevant Attachments: https://www.ucl.ac.uk/safety-services/policies/2020/may/practical-guidance-dse (Maps, Diagrams & Photographs) Uploaded: 28/10/2026
+
+                              Description of attachments:
+
+
+
+                              Location of non-electronic documents:
+
+
+
+
+Assessor(s):                  Hidyatul Khair, Ayman
+
+
+Approver(s):                  Gerald Mcbrearty
+                              Andrew Moss
+
+Signed Off:
+
+
+PEOPLE AT RISK (from the Activities covered by this Risk Assessment) *
+
+ CATEGORY
+
+ Undergraduates
+
+ Members of the Public
+
+
+
+
+  28/10/2026 22:01 - Page 1 of 9
+  Powered By OSHENS
+ Risk Assessment
+
+
+
+Reference: RA140082/1                                                                                                                               Sign-off Status: Planning
+
+
+
+ 1. Computer based progamming and design
+
+ Description of              I will develop the code that will be used inside of the microcontroller to obtain and process the data from the IMU.
+ Activity:                   I will be designing the circuit schematic and pcb in KiCad
+                             I will be designing the enclosure for the electronics in Fusion360
+
+ List those managing
+ this Activity and
+ their competence:
+
+  Hazard 1. Computer Monitor - Laptop and PC screens
+
+  Eye-fatigue, headaches and                 Existing Control Measures                                Further
+  migraine from prolonged                                                                             Control
+  screentime                                 I will practice the 20-20-20 rule when using the
+                                                                                                      Measures
+                                             monitors which is for every 20 minutes of screentime,
+                                             it is followed by looking at something that is 20 feet
+                                             away for 20 seconds.
+
+  Hazard 2. PC and Laptop connected to Mains Electricity Supply
+
+  Electric shock or short circuit            Existing Control Measures                                Further
+  fire from frayed power cords                                                                        Control
+  or liquids spilling onto the               Ensure all cables that is connected to the mains
+                                                                                                      Measures
+  mains electricity supply                   supply is not frayed
+                                             Ensure no liquids without sealed lids are on the table
+
+
+
+ Risk Level
+
+ With Existing Controls:
+
+
+ R i s k B - Low / Likelihood
+ Level Tolerable Severity
+
+
+
+
+ 2. PCB Manufacturing
+ 28/10/2026 22:01 - Page 2 of 9
+ Powered By OSHENS
+Risk Assessment
+
+
+
+Description of            Manufacturing the designed PCB by sending the gerber files to a lab technician to be printed
+Activity:
+
+List those managing
+this Activity and
+their competence:
+
+ Hazard 1. Sharp Edges and Burrs of Raw FR4 Circuit Boards (Post-Fabrication Handling)
+
+ Contact with rough-cut or                Existing Control Measures                              Further
+ routed fiberglass edges, un-                                                                    Control
+ sanded break-away                        Request the lab technician to manufacture the PCB on
+                                                                                                 Measures
+ breakout tabs (mouse                     my behalf
+ bites), or sharp copper trace
+ slivers resulting in finger
+ lacerations and puncture
+ wounds
+
+
+
+Risk Level
+
+With Existing Controls:
+
+
+        A -
+R i s k Very Likelihood
+Level Low / Severity
+        Trivial
+
+
+
+
+3. PCB Soldering
+
+Description of            I will be soldering SMD components onto the PCB that I have designed
+Activity:
+
+List those managing
+this Activity and
+their competence:
+
+
+
+
+28/10/2026 22:01 - Page 3 of 9
+Powered By OSHENS
+Risk Assessment
+
+
+ Hazard 1. Temperature-controlled soldering iron tip heated to 350°C–400°C
+
+ Severe contact thermal skin              Existing Control Measures                                Further
+ burns from hot iron tip,                                                                          Control
+ heated PCB surfaces, or                  Always return iron to its insulated safety stand when
+                                                                                                   Measures
+ molten solder.                           not actively in hand; never leave iron unattended
+                                          while powered; use heat-resistant silicone work mats.
+
+ Hazard 2. Solder alloy releases toxic fumes when soldering
+
+ Chemical irritation of eyes,             Existing Control Measures                                Further
+ nose, throat, or occupational                                                                     Control
+ asthma from flux fume                    Mandatory use of benchtop local exhaust ventilation
+                                                                                                   Measures
+ inhalation                               (fume extractor / extraction arm) positioned within 10
+                                          cm of the soldering workpiece.​
+
+
+                                          Safety glasses / eye protection must be worn
+                                          continuously when soldering and trimming leads.
+
+ Hazard 3. Solder paste accidently gets on the workstation
+
+ Solder paste is toxic when in            Existing Control Measures                                Further
+ contact with skin                                                                                 Control
+                                          Wear nitrile gloves to prevent skin contact or
+                                                                                                   Measures
+                                          absorbtion
+                                          Follow the correct SOP when using the solder paste
+
+
+
+Risk Level
+
+With Existing Controls:
+
+
+      C-       Likelihood
+Risk
+      Medium /
+Level
+      Moderate Severity
+
+
+
+
+4. Fabrication of enclosure via 3D printing
+
+Description of            3D printing the designed enclosure via the Malet Place 6th Floor Teaching Lab
+Activity:
+
+
+28/10/2026 22:01 - Page 4 of 9
+Powered By OSHENS
+Risk Assessment
+
+
+List those managing
+this Activity and
+their competence:
+
+ Hazard 1. High-Temperature Components (Hotend Nozzle & Heated Bed)
+
+ Contact with heated nozzle               Existing Control Measures                                  Further
+ and plate can cause skin                                                                            Control
+ burns blisters                           Sending the STL file to the teaching lab to have the
+                                                                                                     Measures
+                                          lab techs print
+
+
+
+Risk Level
+
+With Existing Controls:
+
+
+        A -
+R i s k Very Likelihood
+Level Low / Severity
+        Trivial
+
+
+
+
+5. Indoor Disc trials in the Teaching Lab
+
+Description of            Performing light throws in the teaching lab while utilising the optotracker to track and record the disc attitude during short throws
+Activity:
+
+List those managing
+this Activity and
+their competence:
+
+ Hazard 1. Disc goes flying off and hits someone in the lab
+
+ Cause potential concussion               Existing Control Measures                                  Further
+ or bruising to someone in                                                                           Control
+ the lab                                  Put barriers to prevent disc from flying out of the area
+                                                                                                     Measures
+                                          Put a notice on the 6.02 teaching lab door that discs
+                                          will be thrown in the area
+                                          Limit the type of throw to short and light throws during
+                                          testing
+
+
+
+28/10/2026 22:01 - Page 5 of 9
+Powered By OSHENS
+Risk Assessment
+
+
+ Hazard 2. Disc flies of and hits the equipment in the lab
+
+ Breaking the lab equipment               Existing Control Measures                                Further
+ such as computer, power                                                                           Control
+ supply, multimeter and                   Put barriers around the area where throwing will occur
+                                                                                                   Measures
+ oscilloscope                             Limit the type of throws to short and light
+                                          passes/throws during testing
+
+
+
+Risk Level
+
+With Existing Controls:
+
+
+      C-       Likelihood
+Risk
+      Medium /
+Level
+      Moderate Severity
+
+
+
+6. Outdoor disc testing
+
+Description of            Testing the disc's accuracy in measuring disc attitude during real throw scenarios. Location would be at Hyde Park
+Activity:
+
+List those managing
+this Activity and
+their competence:
+
+ Hazard 1. Disc hitting someone in the head
+
+ Potential concussion from                Existing Control Measures                                Further
+ being hit by a fast flying                                                                        Control
+ frisbee disc to the head                 Testing area is empty and has no people walking in
+                                                                                                   Measures
+                                          the area
+                                          Ensure the testing area at hyde park has enough
+                                          room to fly off safely without hitting someone
+
+
+
+Risk Level
+
+With Existing Controls:
+
+
+28/10/2026 22:01 - Page 6 of 9
+Powered By OSHENS
+Risk Assessment
+
+
+
+      C-       Likelihood
+Risk
+      Medium /
+Level
+      Moderate Severity
+
+
+
+
+7. LiPo Battery Safety and Usage
+
+Description of            Sourcing, installing, charging, and operating a 1S 3.7V LiPo rechargeable battery inside the frisbee disc enclosure to power the microcontroller, IMU,
+Activity:                 and UWB telemetry system
+
+List those managing
+this Activity and
+their competence:
+
+ Hazard 1. LiPo battery undergoing internal short-circuit or thermal runway from landing impact
+
+ Intense flare-up fire,                   Existing Control Measures                                   Further
+ explosive rupture, thermal                                                                           Control
+ burns                                    The LiPo cell used is the HPL402323-2C has in built
+                                                                                                      Measures
+                                          Protection Circuit Module (PCM)
+                                          3D printing an enclosure to protect the battery from
+                                          being punctured
+
+ Hazard 2. Improper charging of LiPo Battery (Overcharging, Overcurrent, Unregulated Supply)
+
+ Overcharge and Thermal                   Existing Control Measures                                   Further
+ Runaway: Forcing the cell                                                                            Control
+ voltage past 4.2V causes                 The battery is chaged via a dedicated MCP73831
+                                                                                                      Measures
+ dendrite growth and internal             Lipoly Charger
+ short circuits                           The battery is charged inside a certified, fire-retardant
+ Fire and Explosion: cell                 LiPo Safe Charging Bag
+ pouch swells, ruptures and
+ lead to high temperature
+ jet-flame
+
+
+
+Risk Level
+
+With Existing Controls:
+
+
+R i s k B - Low / Likelihood
+Level Tolerable Severity
+
+28/10/2026 22:01 - Page 7 of 9
+Powered By OSHENS
+Risk Assessment
+
+
+
+
+28/10/2026 22:01 - Page 8 of 9
+Powered By OSHENS
+ Risk Assessment
+
+
+                                                           Actions
+Reference: RA140082/1                                                                 Sign-off Status: Planning
+
+
+Actions associated with this Risk Assessment
+
+
+                                               *** No Actions have been recorded***
+
+
+
+
+ 28/10/2026 22:01 - Page 9 of 9
+ Powered By OSHENS
+

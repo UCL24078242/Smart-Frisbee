@@ -1,0 +1,161 @@
+================================================================================
+TEST 1: EXACT DECIMAL ARITHMETIC & SCHEMA INTEGRITY (ALL 6 CSVs)
+================================================================================
+[PASS] 6dof imu decision matrix.csv: 5 rows, 7 criteria, weights sum = 100%
+[PASS] 9dof imu decision matrix.csv: 5 rows, 7 criteria, weights sum = 100%
+[PASS] component decision matrix.csv: 6 rows, 7 criteria, weights sum = 100%
+[PASS] magnetometer decision matrix.csv: 5 rows, 7 criteria, weights sum = 100%
+[PASS] uwb module decision matrix.csv: 14 rows, 7 criteria, weights sum = 100%
+[PASS] uwb transceiver ic decision matrix.csv: 10 rows, 7 criteria, weights sum = 100%
+Overall CSV Arithmetic & Schema Verdict: PASS
+
+================================================================================
+TEST 1B: MARKDOWN SECTION 2 & 3 PARITY WITH CSVs
+================================================================================
+[PASS] uwb module decision matrix.md Sec 2: 7 weights ['20', '20', '15', '15', '10', '10', '10'] == CSV & sum=100%
+[PASS] uwb module decision matrix.md Sec 3 header weights match CSV
+[PASS] uwb module decision matrix.md Sec 3: 100% cell-by-cell numeric & candidate parity (14 rows)
+[PASS] uwb transceiver ic decision matrix.md Sec 2: 7 weights ['20', '20', '15', '15', '15', '10', '5'] == CSV & sum=100%
+[PASS] uwb transceiver ic decision matrix.md Sec 3 header weights match CSV
+[PASS] uwb transceiver ic decision matrix.md Sec 3: 100% cell-by-cell numeric & candidate parity (10 rows)
+[PASS] Summary delta DWM3000 vs BU03 total delta: +0.950
+[PASS] Summary delta DWM3000 vs BU03 pct delta: +19.0
+[PASS] Summary delta ISP3080 vs BU03 total delta: +0.800
+[PASS] Summary delta ISP3080 vs BU03 pct delta: +16.0
+[PASS] Summary delta DW3210 vs DW3220 total delta: +0.400
+[PASS] Summary delta DW3210 vs DW3220 pct delta: +8.0
+[PASS] Summary delta QM33110W vs DW3220 total delta: +0.225
+[PASS] Summary delta QM33110W vs DW3220 pct delta: +4.5
+Overall MD/CSV Parity Verdict: PASS
+
+================================================================================
+TEST 2: POWER SUB-SCORE A+B+C+D & THRESHOLD RULE VERIFICATION
+================================================================================
+--- Module Power Audit (12 rows -> 14 candidates) ---
+  [PASS] DWM3000 (+ UWB 2 Click, DWM3000EVB): 2.50+0.75+0.75+0.75 = 4.75 -> 4.5 == CSV (DWM3000, MikroE UWB 2 Click (MIKROE-5410), DWM3000EVB)
+  [PASS] ISP3080: 2.00+1.00+0.75+0.75 = 4.50 -> 4.5 == CSV (ISP3080 (ISP3080-UX))
+  [PASS] DWM3001C: 2.50+0.75+0.75+0.75 = 4.75 -> 4.5 == CSV (DWM3001C)
+  [PASS] Type 2AB: 2.50+1.00+0.50+0.75 = 4.75 -> 4.5 == CSV (Type 2AB (LBUA5QJ2AB-828))
+  [PASS] RYUW122: 1.50+1.00+0.50+0.75 = 3.75 -> 3.5 == CSV (RYUW122)
+  [PASS] Ai-Thinker BU03 (Baseline): 1.50+0.25+0.75+0.50 = 3.00 -> 3 == CSV (BU03 (Baseline))
+  [PASS] Sera NX040: 1.00+1.00+0.50+0.50 = 3.00 -> 3 == CSV (Sera NX040 (453-00175/174))
+  [PASS] BU04: 2.00+0.25+0.25+0.25 = 2.75 -> 2.5 == CSV (BU04)
+  [PASS] Makerfabs ESP32 UWB DW3000: 1.00+0.25+0.25+0.50 = 2.00 -> 2 == CSV (Makerfabs ESP32 UWB DW3000)
+  [PASS] MS01SF1: 1.00+0.25+0.25+0.50 = 2.00 -> 2 == CSV (MS01SF1)
+  [PASS] DWM1000 (Legacy): 0.50+0.25+0.75+0.25 = 1.75 -> 1.5 == CSV (DWM1000 (Legacy))
+  [PASS] M5Stack Unit UWB (U100): 0.50+0.25+0.25+0.25 = 1.25 -> 1 == CSV (M5Stack Unit UWB (U100))
+
+--- IC Power Audit (6 rows -> 10 candidates) ---
+  [PASS] DW3210 / DW3220 / DW3110 / DW3120: 2.50+0.75+0.75+0.50 = 4.50 -> 4.5 == CSV (DW3210, DW3220 (Baseline), DW3110, DW3120)
+  [PASS] QM33110W / QM33120W: 2.50+0.75+0.75+0.50 = 4.50 -> 4.5 == CSV (QM33110W, QM33120W)
+  [PASS] Spark SR1020: 2.50+1.00+0.75+0.75 = 5.00 -> 5 == CSV (SR1020)
+  [PASS] Microchip ATA8352: 2.00+1.00+0.75+0.50 = 4.25 -> 4 == CSV (ATA8352)
+  [PASS] Qorvo DW1000 (Legacy): 0.50+0.75+0.75+0.25 = 2.25 -> 2 == CSV (DW1000 (Legacy))
+  [PASS] Qorvo QM35825 (SoC): 0.50+0.50+0.50+0.25 = 1.75 -> 1.5 == CSV (QM35825)
+
+--- Threshold Legend Edge-Case & Ch5/Ch9 Consistency Audit ---
+  [AUDIT NOTE] Module DWM3001C: Scored on Ch5 IDLE=18 mA (B=0.75 -> raw 4.75 -> 4.5); Ch9 IDLE=32 mA (>20 mA -> B=0.50 -> raw 4.50 -> STILL 4.5; invariant).
+  [AUDIT NOTE] Module Type 2AB: Scored on Ch5 41.9/51.6 mA (A=2.50 -> raw 4.75 -> 4.5); if scored on Ch9 50.8/61.2 mA, A=2.00 -> raw 4.25 -> 4.0 (-0.100 weighted total; rank 5 unchanged).
+  [AUDIT NOTE] Module Sera NX040: C=0.50 uses 2.7 uA Doze (vs 0.5 uA HPD); D=0.50 matches 115/131 mA peak in 100-180 mA band (comment notes '>150 mA Responder rail' datasheet recommendation).
+  [AUDIT NOTE] IC DW3xxx/QM33120W: Scored on Ch5 IDLE_PLL (18/16 mA -> B=0.75 -> raw 4.50 -> 4.5); if Ch9 IDLE_PLL (32/29 mA > 20 mA -> B=0.50) used, raw=4.25 -> 4.0.
+  [AUDIT NOTE] IC Dual-Cohort note: Both DW3xxx (48/72 cont) and QM33xxx (40/68 cont) stay strictly tied at Power=4.5 under Cohort 2 and 4.0 under Cohort 1 (relative rank invariant).
+
+Overall Power Sub-Score Verdict: PASS
+
+================================================================================
+TEST 3: COURT DIAGONAL & PACKAGE GEOMETRY MATH
+================================================================================
+--- Court Diagonals ---
+  [PASS] Primary Indoor (EUF/UKU): L=40.0 m, W=20.0 m -> sqrt(2000.00) = 44.721360 m (3dp=44.721, 2dp=44.72)
+  [PASS] EUF Max Allowable: L=44.0 m, W=22.0 m -> sqrt(2420.00) = 49.193496 m (3dp=49.193, 2dp=49.19)
+  [PASS] EUF Min Allowable: L=36.0 m, W=18.0 m -> sqrt(1620.00) = 40.249224 m (3dp=40.249, 2dp=40.25)
+  [PASS] UKU Min Ideal: L=30.0 m, W=15.0 m -> sqrt(1125.00) = 33.541020 m (3dp=33.541, 2dp=33.54)
+  [PASS] USAU Ultimate 4's (53x25 yd): L=48.4632 m, W=22.8600 m -> sqrt(2871.26135424) = 53.584152 m (3dp=53.584, 2dp=53.58)
+
+--- 2D PCB Area & 3D Volume Reductions ---
+  ISP3080-UX vs DWM3000: Area 144.00 vs 295.10 mm^2 (-51.20%); Vol 216.000 vs 793.819 mm^3 (-72.79%)
+  ISP3080-UX vs BU03: Area 144.00 vs 299.00 mm^2 (-51.84%); Vol 216.000 vs 747.500 mm^3 (-71.10%)
+  Type 2AB vs DWM3000: Area 87.15 vs 295.10 mm^2 (-70.47%); Vol 125.496 vs 793.819 mm^3 (-84.19%)
+  Type 2AB vs BU03: Area 87.15 vs 299.00 mm^2 (-70.85%); Vol 125.496 vs 747.500 mm^3 (-83.21%)
+  WLCSP52 vs QFN40: Area 10.85 vs 25.00 mm^2 (-56.60%); Vol 6.076 vs 18.750 mm^3 (-67.59%)
+
+  [PASS] Stated area reductions verified: 51.2% vs DWM3000, 51.8% vs BU03 (~51%)
+  [PASS] Stated '~72% smaller 3D volume' verified: ISP3080-UX is 72.79% smaller than DWM3000 and 71.10% smaller than BU03 (avg 71.95% ~ '72%')
+  [PASS] Stated IC die area range '10.85–36 mm^2' verified: WLCSP52=10.8500 mm^2, QFN48=36.0000 mm^2
+  [PASS] Secondary conversions verified: 7000 deg/s = 19.44 Hz; 50 uA / 260 nA = 192x
+
+Overall Geometry Math Verdict: PASS
+
+================================================================================
+TEST 4: ADVERSARIAL SENSITIVITY & WEIGHT-PERTURBATION STRESS TEST
+================================================================================
+--- Category 1 (Modules) Targeted Stress Scenarios ---
+  Baseline (20/20/15/15/10/10/10):
+    #1 DWM3000 (4.6000), #2 ISP3080 (ISP3080-UX) (4.4500) | BU03 Rank=6 (3.6500) | Top1-BU03 margin = +0.9500 (+19.00%)
+  Power Boosted to 30% (17.5/30/12.5/12.5/10/10/7.5):
+    #1 DWM3000 (4.5625), #2 ISP3080 (ISP3080-UX) (4.4750) | BU03 Rank=7 (3.5625) | Top1-BU03 margin = +1.0000 (+20.00%)
+  Power Boosted to 40% (15/40/10/10/10/7.5/7.5):
+    #1 DWM3000 (4.5500), #2 ISP3080 (ISP3080-UX) (4.4750) | BU03 Rank=8 (3.4750) | Top1-BU03 margin = +1.0750 (+21.50%)
+  Range Boosted to 30% (30/17.5/12.5/12.5/10/10/7.5):
+    #1 DWM3000 (4.5625), #2 ISP3080 (ISP3080-UX) (4.4750) | BU03 Rank=8 (3.5625) | Top1-BU03 margin = +1.0000 (+20.00%)
+  Range Boosted to 40% (40/15/10/10/10/7.5/7.5):
+    #1 DWM3000 (4.5500), #2 ISP3080 (ISP3080-UX) (4.4750) | BU03 Rank=10 (3.4750) | Top1-BU03 margin = +1.0750 (+21.50%)
+  Equal Weights (1/7 each):
+    #1 DWM3000 (4.5714), #2 ISP3080 (ISP3080-UX) (4.4286) | BU03 Rank=6 (3.7143) | Top1-BU03 margin = +0.8571 (+17.14%)
+  Conservative DWM3000 RF Range = 4.0 (omit DW3110 ref):
+    #1 DWM3000 (4.5000), #2 ISP3080 (ISP3080-UX) (4.4500) | BU03 Rank=6 (3.6500) | Top1-BU03 margin = +0.8500 (+17.00%)
+  Conservative DWM3000 RF Range = 3.5 (harsh penalty):
+    #1 ISP3080 (ISP3080-UX) (4.4500), #2 DWM3000 (4.4000) | BU03 Rank=6 (3.6500) | Top1-BU03 margin = +0.8000 (+16.00%)
+  Conservative DWM3000 RF Range = 3.0 (capped like BU03):
+    #1 ISP3080 (ISP3080-UX) (4.4500), #2 DWM3000 (4.3000) | BU03 Rank=6 (3.6500) | Top1-BU03 margin = +0.8000 (+16.00%)
+  Conservative DWM3000 Range=4.0 + Range Boosted 30%:
+    #1 ISP3080 (ISP3080-UX) (4.4750), #2 DWM3000 (4.4125) | BU03 Rank=8 (3.5625) | Top1-BU03 margin = +0.9125 (+18.25%)
+  Miniaturization Boosted (Size/Mass 25%, Ant 15%):
+    #1 ISP3080 (ISP3080-UX) (4.5625), #2 DWM3000 (4.5000) | BU03 Rank=6 (3.7500) | Top1-BU03 margin = +0.8125 (+16.25%)
+  Type 2AB Ch9 Power=4.0 + DWM3000 Range=4.0:
+    #1 DWM3000 (4.5000), #2 ISP3080 (ISP3080-UX) (4.4500) | BU03 Rank=6 (3.6500) | Top1-BU03 margin = +0.8500 (+17.00%)
+
+--- Category 2 (Bare ICs) Targeted Stress Scenarios ---
+  Baseline (20/20/15/15/15/10/5):
+    #1 DW3210 (4.4250), #2 QM33110W (4.2500) | DW3220 Rank=5 (4.0250) | Top1-DW3220 margin = +0.4000 (+8.00%)
+  Power Boosted to 30% (30/17.5/12.5/12.5/12.5/10/5):
+    #1 DW3210 (4.4375), #2 QM33110W (4.3000) | DW3220 Rank=5 (4.0500) | Top1-DW3220 margin = +0.3875 (+7.75%)
+  RF Link/Range Boosted to 30% (17.5/30/12.5/12.5/12.5/10/5):
+    #1 DW3210 (4.4375), #2 QM33110W (4.3000) | DW3220 Rank=5 (3.9875) | Top1-DW3220 margin = +0.4500 (+9.00%)
+  RF Link/Range Boosted to 40% (15/40/10/10/10/10/5):
+    #1 DW3210 (4.4500), #2 QM33110W (4.3500) | DW3220 Rank=5 (3.9500) | Top1-DW3220 margin = +0.5000 (+10.00%)
+  Standards/PDoA Boosted to 30% (15/15/30/12.5/12.5/10/5):
+    #1 DW3210 (4.3500), #2 QM33120W (4.2250) | DW3220 Rank=5 (4.0625) | Top1-DW3220 margin = +0.2875 (+5.75%)
+  Lifecycle Penalty Halved / Ignore PCN (Lifecycle=5%):
+    #1 DW3210 (4.4000), #2 QM33110W (4.1875) | DW3220 Rank=4 (4.1375) | Top1-DW3220 margin = +0.2625 (+5.25%)
+  Equal Weights (1/7 each):
+    #1 DW3210 (4.3571), #2 QM33110W (4.2857) | DW3220 Rank=5 (3.8571) | Top1-DW3220 margin = +0.5000 (+10.00%)
+  QM33110W Package=3.5 (if WLCSP assembly solved):
+    #1 DW3210 (4.4250), #2 QM33110W (4.4000) | DW3220 Rank=5 (4.0250) | Top1-DW3220 margin = +0.4000 (+8.00%)
+  IC Ch9 IDLE_PLL=32 mA (DW3xxx & QM33120W Power=4.0):
+    #1 DW3210 (4.3250), #2 QM33110W (4.2500) | DW3220 Rank=5 (3.9250) | Top1-DW3220 margin = +0.4000 (+8.00%)
+  IC Cohort 1 Continuous (DW3xxx & QM33xxx Power=4.0):
+    #1 DW3210 (4.3250), #2 QM33110W (4.1500) | DW3220 Rank=5 (3.9250) | Top1-DW3220 margin = +0.4000 (+8.00%)
+
+--- Exhaustive Simplex Grid Search (7 weights in [5%, 35%] step 5%, sum=100%) ---
+  Total plausible weight vectors evaluated: 20664
+  Cat 1 Winner distribution across 20664 weightings: {'DWM3000': 15987, 'ISP3080 (ISP3080-UX)': 4677}
+  Cat 1 BU03 rank distribution: {3: 605, 4: 2595, 5: 5782, 6: 5850, 7: 1931, 8: 1556, 9: 2038, 10: 302, 11: 5}
+  Cat 1 BU03 #1 count: 0 | Min Top1-BU03 margin: +0.4750 (+9.50%)
+  Cat 2 Winner distribution across 20664 weightings: {'QM33110W': 5211, 'DW3210': 13273, 'QM33120W': 2180}
+  Cat 2 DW3220 rank distribution: {2: 967, 3: 332, 4: 1268, 5: 8768, 6: 7017, 7: 2142, 8: 166, 9: 4}
+  Cat 2 DW3220 #1 count: 0 | Min Top1-DW3220 margin: +0.0500 (+1.00%)
+
+--- Criterion-by-Criterion Pareto Dominance Check ---
+  DWM3000 - BU03 criterion diffs: [Decimal('1.5'), Decimal('1.5'), Decimal('0.5'), Decimal('0.5'), Decimal('0.0'), Decimal('0.5'), Decimal('1.5')]
+  ISP3080 - BU03 criterion diffs: [Decimal('1.5'), Decimal('1.5'), Decimal('-0.5'), Decimal('0.5'), Decimal('1.0'), Decimal('1.0'), Decimal('0.0')]
+  DW3210  - DW3220 criterion diffs: [Decimal('0.0'), Decimal('0.5'), Decimal('-0.5'), Decimal('0.0'), Decimal('0.5'), Decimal('3.0'), Decimal('0.0')]
+  QM33110 - DW3220 criterion diffs: [Decimal('0.0'), Decimal('0.5'), Decimal('-0.5'), Decimal('0.0'), Decimal('-1.0'), Decimal('3.0'), Decimal('1.0')]
+================================================================================
+FINAL VERIFICATION SUMMARY
+================================================================================
+Test 1 (All 6 CSVs Decimal Arithmetic & Schema): PASS
+Test 1B (MD Sec 2/3 & Summary Parity):           PASS
+Test 2 (Power A+B+C+D & Threshold Audit):        PASS
+Test 3 (Court Diagonals & Package Geometry):     PASS
+OVERALL VERDICT: CONFIRM

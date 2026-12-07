@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Smart Frisbee v2</string>
+    <string name="ble_permission_rationale">Bluetooth permissions are required to scan for and connect to the Smart Frisbee telemetry sensor.</string>
+    <string name="location_permission_rationale">Location permission is required on Android 11 and below to scan for nearby Bluetooth Low Energy devices.</string>
+    <string name="csv_share_chooser_title">Export Flight Telemetry CSV</string>
+    <string name="analysis_csv_share_chooser_title">Export Throw Analysis &amp; Spatial Path CSV</string>
+</resources>

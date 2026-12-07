@@ -1,0 +1,6 @@
+Rank,Part Number,Manufacturer,Gyro FSR,Accel Range,Gyro FSR (25%),Accel Shock Range (20%),Accuracy & Noise (15%),ODR & FIFO (15%),Power Consumption (10%),Interface Support (10%),Weight & Footprint (5%),Weighted Total (out of 5.0),Final Score (%)
+1,ICM-20649,TDK InvenSense,+/-4000 dps,+/-30 g,5.0,5.0,4.0,5.0,3.5,5.0,4.5,4.675,93.5%
+2,LSM6DSRX,STMicroelectronics,+/-4000 dps,+/-16 g,5.0,3.5,4.5,4.5,4.5,5.0,5.0,4.5,90.0%
+3,ICM-42688-P,TDK InvenSense,+/-2000 dps,+/-16 g,3.0,3.5,5.0,5.0,5.0,5.0,5.0,4.2,84.0%
+4,LSM6DSOX,STMicroelectronics,+/-2000 dps,+/-16 g,3.0,3.5,4.5,4.5,5.0,5.0,5.0,4.05,81.0%
+5,BMI088,Bosch Sensortec,+/-2000 dps,+/-24 g,3.0,4.5,4.5,4.0,3.0,5.0,4.0,3.925,78.5%

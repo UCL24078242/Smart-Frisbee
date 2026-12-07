@@ -1,0 +1,6 @@
+Rank,Part Number,Manufacturer,Technology,ODR / Bandwidth (25%),Accuracy & Noise (20%),Dynamic Range (15%),Offset & Degaussing (10%),Power Consumption (10%),Interface Support (10%),Weight & Footprint (10%),Weighted Total (out of 5.0),Final Score (%)
+1,MMC5983MA,MEMSIC,AMR (Anisotropic Magnetoresistive),5.0,5.0,4.0,5.0,4.5,5.0,4.5,4.75,95.0%
+2,LIS3MDL,STMicroelectronics,AMR,5.0,4.0,4.5,3.5,5.0,5.0,4.5,4.525,90.5%
+3,BMM350,Bosch Sensortec,TMR (Tunneling Magnetoresistive),4.0,4.5,4.5,4.0,4.5,3.5,5.0,4.275,85.5%
+4,LIS2MDL,STMicroelectronics,AMR,3.0,4.0,5.0,3.5,5.0,5.0,5.0,4.15,83.0%
+5,MLX90393,Melexis,Triaxis Hall Effect,3.0,3.5,5.0,3.0,3.0,5.0,4.0,3.7,74.0%

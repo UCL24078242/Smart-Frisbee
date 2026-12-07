@@ -1,0 +1,7 @@
+"Id";"Designator";"Footprint";"Quantity";"Designation";"Supplier and ref";
+1;"C1";"C_0603_1608Metric";1;"10uF";;;
+2;"C2";"C_0603_1608Metric";1;"1uF";;;
+3;"C5, C6";"C_0603_1608Metric";2;"0.1u";;;
+4;"R1, R2";"R_0603_1608Metric";2;"2.7k";;;
+5;"U1";"IC_ICM-45686";1;"ICM-45686";;;
+6;"U2";"PQFN50P300X300X100-16N";1;"MMC5983MA";;;

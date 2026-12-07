@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Temporary exported CSV files for Intent.ACTION_SEND sharing (context.cacheDir/exports/) -->
+    <cache-path
+        name="exports_cache"
+        path="exports/" />
+
+    <!-- App-internal exported CSV files (context.filesDir/exports/) -->
+    <files-path
+        name="exports_files"
+        path="exports/" />
+
+    <!-- App-external Downloads fallback (context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)) -->
+    <external-files-path
+        name="exports_external_downloads"
+        path="Download/" />
+</paths>

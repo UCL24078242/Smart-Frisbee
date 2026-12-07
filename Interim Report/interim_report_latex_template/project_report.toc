@@ -1,0 +1,12 @@
+\contentsline {section}{\numberline {1}Usage}{1}{}%
+\contentsline {section}{\numberline {2}A new section}{3}{}%
+\contentsline {subsection}{\numberline {2.1}On mathematics and tables}{3}{}%
+\contentsline {subsubsection}{\numberline {2.1.1}Mathematical equations}{3}{}%
+\contentsline {subsubsection}{\numberline {2.1.2}Tables}{3}{}%
+\contentsline {section}{\numberline {3}On figures}{4}{}%
+\contentsline {section}{\numberline {4}On references}{5}{}%
+\contentsline {subsection}{\numberline {4.1}Simple method}{5}{}%
+\contentsline {subsection}{\numberline {4.2}Method involving Bib\TeX }{5}{}%
+\contentsline {section}{\numberline {5}Appendices}{7}{}%
+\contentsline {section}{\numberline {A}Some supplemental material}{8}{}%
+\contentsline {section}{\numberline {B}The second appendix}{9}{}%

@@ -1,0 +1,7 @@
+Rank,Name,Type,High_Spin_Capability (25%),Accuracy_and_Noise (20%),Sampling_ODR_Bandwidth (15%),Impact_Shock_Range (15%),Power_Consumption (10%),Connection_Type_SPI_I2C (10%),Weight_Footprint (5%),Total_Weighted_Score,Percentage_Score
+1,Solution 1: TDK ICM-20649 (Wide-Range 6-DoF) + MEMSIC MMC5983MA (1000Hz Mag),Modular 9-DoF (Extreme Dynamics),5.0,4.5,5.0,5.0,4.0,5.0,4.5,4.775,95.5
+2,Solution 2: Adafruit 4517 (ST LSM6DSOX 6-DoF + LIS3MDL 1000Hz Mag),Integrated 9-DoF (STEMMA QT Plug-and-Play),4.5,4.5,5.0,3.5,4.5,5.0,5.0,4.5,90.0
+3,Solution 4: Bosch Sensortec BMI088 (6-DoF) + Bosch BMM350 (400Hz Mag),Modular 9-DoF (Vibration-Robust),4.0,5.0,4.0,4.5,4.0,4.5,4.0,4.325,86.5
+4,Solution 6: STMicroelectronics LSM6DSRX (6-DoF) + ST LIS2MDL (Mag),Modular 9-DoF (MLC Enabled),4.5,4.5,3.5,3.5,4.5,5.0,4.5,4.25,85.0
+5,Solution 3: TDK InvenSense ICM-20948 (All-in-One 9-DoF with DMP),Monolithic 9-DoF,3.0,4.0,3.0,3.5,4.0,5.0,4.5,3.65,73.0
+6,Solution 5: CEVA / Hillcrest BNO085 (Smart 9-DoF with Cortex-M0+),Smart 9-DoF (Hardware Fusion),2.5,4.0,3.5,3.5,3.0,4.5,4.0,3.425,68.5

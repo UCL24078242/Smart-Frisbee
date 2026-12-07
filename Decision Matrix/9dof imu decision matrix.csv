@@ -1,0 +1,6 @@
+Rank,Part Number / Board,Manufacturer,Architecture Type,Mag Spin ODR (25%),Gyro/Accel FSR (20%),Fusion & Transparency (15%),Accuracy & Calibration (15%),Power Consumption (10%),Interface Support (10%),Weight & Integration (5%),Weighted Total (out of 5.0),Final Score (%)
+1,Adafruit 4517 (LSM6DSOX + LIS3MDL),STMicroelectronics / Adafruit,Co-located STEMMA QT Breakout,5.0,3.5,4.5,4.5,5.0,5.0,5.0,4.55,91.0%
+2,ICM-20948,TDK InvenSense,Monolithic 9-DoF with DMP,2.5,3.5,4.0,4.0,4.0,5.0,4.5,3.65,73.0%
+3,BNO085,CEVA / Hillcrest,Smart 9-DoF (SH-2 Sensor Fusion),3.0,3.5,3.0,4.0,2.5,4.5,4.0,3.4,68.0%
+4,LSM9DS1,STMicroelectronics,Monolithic 9-DoF SiP,2.0,3.5,4.0,3.5,3.5,5.0,4.5,3.4,68.0%
+5,BNO055,Bosch Sensortec,Smart 9-DoF (BSX Sensor Fusion),2.0,3.5,2.5,3.5,2.5,3.5,3.5,2.875,57.5%

@@ -1,0 +1,24 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Android / Gradle / IDE
+.gradle/
+build/
+.idea/
+*.iml
+local.properties
+.cxx/
+
+# Node
+node_modules/
+
+# Editor / PCB local history
+.history/
+
+# OS
+.DS_Store
+Thumbs.db
