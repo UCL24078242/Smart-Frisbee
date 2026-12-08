@@ -7,7 +7,14 @@ __pycache__/
 
 # Android / Gradle / IDE
 .gradle/
-build/
+**/build/*
+!**/build/outputs/
+**/build/outputs/*
+!**/build/outputs/apk/
+**/build/outputs/apk/*
+!**/build/outputs/apk/debug/
+**/build/outputs/apk/debug/*
+!**/build/outputs/apk/debug/app-debug.apk
 .idea/
 *.iml
 local.properties
