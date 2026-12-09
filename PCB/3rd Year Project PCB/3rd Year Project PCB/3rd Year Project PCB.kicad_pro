@@ -545,7 +545,7 @@
       "plot": "/home/Ayman/OneDrive/Year 3/Third Year Project/Code/PCB/3rd Year Project PCB/3rd Year Project PCB/Gerber/",
       "pos_files": "",
       "specctra_dsn": "",
-      "step": "",
+      "step": "../../../3D Prints/PCB/3rd Year Project PCB.step",
       "svg": "",
       "vrml": ""
     },
