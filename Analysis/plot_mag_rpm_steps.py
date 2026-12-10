@@ -672,7 +672,7 @@ def render_pipeline_figure(
     show_gyro: bool = True,
     show_mz: bool = True,
 ) -> tuple[Axes, Axes] | None:
-    """Render all 6 step-by-step plots into ``fig`` and return ``(ax_raw, ax_timeline)``."""
+    """Render all 4 step-by-step plots into ``fig`` and return ``(ax_raw, ax_timeline)``."""
     fig.clear()
 
     if not result.windows:
@@ -697,13 +697,11 @@ def render_pipeline_figure(
     detail = compute_window_detail(result, win_idx, params)
     is_paper = result.method == "paper"
 
-    axes = fig.subplots(3, 2)
+    axes = fig.subplots(2, 2)
     ax_raw: Axes = axes[0, 0]
     ax_win: Axes = axes[0, 1]
     ax_fft: Axes = axes[1, 0]
-    ax_snr: Axes = axes[1, 1]
-    ax_para: Axes = axes[2, 0]
-    ax_out: Axes = axes[2, 1]
+    ax_out: Axes = axes[1, 1]
 
     # ------------------------------------------------------------------
     # Panel 1 (0, 0): Step 1 — Raw Magnetometer & Sliding Window
@@ -992,208 +990,7 @@ def render_pipeline_figure(
     _add_rpm_top_axis(ax_fft, is_one_sided=result.is_one_sided)
 
     # ------------------------------------------------------------------
-    # Panel 4 (1, 1): Post-FFT Peak Selection & SNR Diagnostic / Gate
-    # ------------------------------------------------------------------
-    snr_xlim = xlim_hz if full_nyquist else max(10.0, min(nyquist, abs(w.freq_raw_hz) * 1.8 + 4.0))
-    snr_lo = 0.0 if result.is_one_sided else -snr_xlim
-    zoom_mask = (freq_sorted >= snr_lo) & (freq_sorted <= snr_xlim) & valid_sorted
-    zoom_freqs = freq_sorted[zoom_mask]
-    zoom_mags = mag_sorted[zoom_mask]
-
-    if len(zoom_freqs) > 0:
-        if len(zoom_freqs) <= 220:
-            ax_snr.vlines(zoom_freqs, 0.0, zoom_mags, colors="#93c5fd", lw=1.0, alpha=0.7)
-            ax_snr.plot(zoom_freqs, zoom_mags, "o", color="#2563eb", ms=2.6, label="FFT bins")
-        else:
-            ax_snr.plot(zoom_freqs, zoom_mags, color="#2563eb", lw=1.0, label=f"FFT bins ({len(zoom_freqs)} pts)")
-            ax_snr.fill_between(zoom_freqs, 0.0, zoom_mags, color="#93c5fd", alpha=0.25)
-
-    ax_snr.axhline(w.median_mag, color="#6b7280", lw=1.2, ls="--", label=f"Median mag = {w.median_mag:.1f}")
-    snr_thresh = float(params.min_peak_snr) * w.median_mag
-    if not is_paper:
-        ax_snr.axhline(
-            snr_thresh,
-            color="#dc2626",
-            lw=1.3,
-            ls="--",
-            label=f"{params.min_peak_snr:.1f}× Median gate = {snr_thresh:.1f}",
-        )
-    ax_snr.scatter([w.freq_raw_hz], [w.peak_mag], color="#9333ea", s=70, zorder=6, label=f"Peak = {w.peak_mag:.1f}")
-
-    if result.is_one_sided:
-        snr_offset = (12, -18) if w.freq_raw_hz < 0.55 * snr_xlim else (-95, -18)
-    else:
-        snr_offset = (-90, -18) if w.freq_raw_hz >= 0.0 else (12, -18)
-    ax_snr.annotate(
-        f"SNR = {w.snr:.2f}×\n({w.freq_raw_hz:+.3f} Hz)" if is_paper else f"SNR = {w.snr:.2f}×\n({w.freq_raw_hz:+.2f} Hz)",
-        xy=(w.freq_raw_hz, w.peak_mag),
-        xytext=snr_offset,
-        textcoords="offset points",
-        fontsize=8,
-        fontweight="bold",
-        color="#581c87",
-        bbox=dict(boxstyle="round,pad=0.2", facecolor="#f3e8ff", edgecolor="#9333ea", alpha=0.9),
-    )
-
-    if is_paper:
-        snr_edge, snr_face = "#1d4ed8", "#eff6ff"
-        snr_msg = f"Paper (P-5): Unconstrained argmax (no SNR gate) | diag SNR = {w.snr:.2f}×"
-        ax_snr.set_ylim(bottom=0.0, top=max(w.peak_mag * 1.28, 1.0))
-        ax_snr.set_title(
-            "(P-5) Unconstrained Peak Selection argmax |FFT|",
-            loc="left",
-            fontsize=9.5,
-            fontweight="bold",
-        )
-        ax_snr.set_xlabel("Frequency (Hz)" if result.is_one_sided else "Signed Frequency (Hz)", fontsize=8.5)
-        snr_leg_loc = "upper right" if (not result.is_one_sided and w.freq_raw_hz < 0.0) or (
-            result.is_one_sided and w.freq_raw_hz < 0.5 * snr_xlim
-        ) else "upper left"
-        if snr_leg_loc == "upper left":
-            snr_leg_loc = "center right" if result.is_one_sided else "lower left"
-    else:
-        snr_status_key = "PASS" if (w.gate_status == "PASS") else (
-            "FAIL_SNR" if w.passed_ac_gate and w.gate_status != "FAIL_DEADBAND" else w.gate_status
-        )
-        snr_edge, snr_face = _status_badge_style(snr_status_key)
-        if w.gate_status == "FAIL_DEADBAND":
-            snr_msg = f"Deadband blocked (< ±{params.deadband_ut:.1f} µT); diag SNR = {w.snr:.2f}×"
-        elif not w.passed_ac_gate:
-            snr_msg = f"Gate 1 failed (AC); diagnostic SNR = {w.snr:.2f}×"
-        elif w.passed_snr_gate:
-            snr_msg = f"Gate 2 (SNR ≥ {params.min_peak_snr:.1f}): PASS ({w.snr:.2f}×)"
-        else:
-            snr_msg = f"Gate 2 (SNR ≥ {params.min_peak_snr:.1f}): FAIL ({w.snr:.2f}×) → 0 RPM"
-        ax_snr.set_ylim(bottom=0.0, top=max(w.peak_mag * 1.28, snr_thresh * 1.30, 1.0))
-        ax_snr.set_title(
-            "5–6. Post-FFT Valid-Bin argmax & Peak-to-Median SNR Gate",
-            loc="left",
-            fontsize=9.5,
-            fontweight="bold",
-        )
-        ax_snr.set_xlabel("Valid Signed Frequency (Hz)", fontsize=8.5)
-        snr_leg_loc = "upper right" if w.freq_raw_hz < 0.0 else "lower left"
-
-    ax_snr.text(
-        0.02,
-        0.96,
-        snr_msg,
-        transform=ax_snr.transAxes,
-        va="top",
-        ha="left",
-        fontsize=8,
-        fontweight="bold",
-        color=snr_edge,
-        bbox=dict(boxstyle="round,pad=0.25", facecolor=snr_face, edgecolor=snr_edge, alpha=0.92),
-    )
-    ax_snr.set_xlim(snr_lo, snr_xlim)
-    ax_snr.set_ylabel(fft_label, fontsize=8.5)
-    ax_snr.grid(True, alpha=0.28)
-    ax_snr.legend(loc=snr_leg_loc, fontsize=7.3, framealpha=0.88)
-    _add_rpm_top_axis(ax_snr, is_one_sided=result.is_one_sided)
-
-    # ------------------------------------------------------------------
-    # Panel 5 (2, 0): Post-FFT Bin Zoom (App Parabolic vs Paper Discrete PE2)
-    # ------------------------------------------------------------------
-    if is_paper:
-        half_span = 12 if result.fft_size >= 4096 else 5
-        if result.is_one_sided:
-            lo = max(0, w.k_peak - half_span)
-            hi = min(len(detail.mags) - 1, w.k_peak + half_span)
-            neigh_idx = np.arange(lo, hi + 1)
-            neigh_freqs = result.freq_arr[neigh_idx]
-        else:
-            offsets = np.arange(-half_span, half_span + 1)
-            neigh_idx = (w.k_peak + offsets) % result.fft_size
-            neigh_freqs = (w.signed_k_raw + offsets) * df_hz
-        neigh_mags = detail.mags[neigh_idx]
-
-        ax_para.vlines(neigh_freqs, 0.0, neigh_mags, colors="#cbd5e1", lw=1.4)
-        ax_para.plot(neigh_freqs, neigh_mags, "o", color="#475569", ms=4.5, label="Neighbor FFT bins")
-        ax_para.axvline(w.freq_raw_hz, color="#9333ea", lw=1.8, label=f"Selected bin j={w.k_peak}")
-        ax_para.scatter([w.freq_raw_hz], [w.peak_mag], color="#9333ea", marker="D", s=60, zorder=6)
-
-        p5_line2 = (
-            f"Candidate: {w.raw_rpm_candidate:.1f} RPM → 0.0 RPM (FAIL_DEADBAND: {w.max_ac_ut:.2f} < {params.deadband_ut:.1f} µT)"
-            if w.gate_status == "FAIL_DEADBAND"
-            else f"(PE2) r = Freq(j)×360 = {w.final_dps:+.1f} °/s  ({w.final_rpm:.1f} RPM)  [No parabolic fit]"
-        )
-        ax_para.text(
-            0.02,
-            0.95,
-            f"j = {w.k_peak} | Freq(j) = {w.freq_raw_hz:+.4f} Hz | Δf = {df_hz:.4f} Hz ({df_hz * 60:.2f} RPM/bin)\n{p5_line2}",
-            transform=ax_para.transAxes,
-            va="top",
-            ha="left",
-            fontsize=7.6,
-            fontweight="bold",
-            color="#1e293b",
-            bbox=dict(boxstyle="round,pad=0.25", facecolor="#f8fafc", edgecolor="#94a3b8", alpha=0.92),
-        )
-        ax_para.set_ylim(bottom=0.0, top=max(float(np.max(neigh_mags)), 1.0) * 1.34)
-        ax_para.set_title(
-            "(P-6) Discrete Peak Bin & (PE2) r = Freq(j) × 360",
-            loc="left",
-            fontsize=9.5,
-            fontweight="bold",
-        )
-    else:
-        offsets = np.arange(-5, 6)
-        neigh_idx = (w.k_peak + offsets) % result.fft_size
-        neigh_freqs = (w.signed_k_raw + offsets) * df_hz
-        neigh_mags = detail.mags[neigh_idx]
-
-        ax_para.vlines(neigh_freqs, 0.0, neigh_mags, colors="#cbd5e1", lw=1.5)
-        ax_para.plot(neigh_freqs, neigh_mags, "o", color="#475569", ms=5, label="Neighbor FFT bins")
-
-        triple_freqs = (w.signed_k_raw + np.array([-1.0, 0.0, 1.0])) * df_hz
-        triple_mags = np.array([w.alpha, w.beta, w.gamma])
-        ax_para.plot(triple_freqs, triple_mags, "o", color="#ea580c", ms=7.5, zorder=5, label="α, β, γ stencil")
-
-        u_grid = np.linspace(-1.15, 1.15, 120)
-        a_quad = 0.5 * (w.alpha - 2.0 * w.beta + w.gamma)
-        b_quad = 0.5 * (w.gamma - w.alpha)
-        p_grid = w.beta + b_quad * u_grid + a_quad * (u_grid**2)
-        f_para_grid = (w.signed_k_raw + u_grid) * df_hz
-        p_peak = w.beta + b_quad * w.delta + a_quad * (w.delta**2)
-
-        ax_para.plot(f_para_grid, p_grid, color="#9333ea", lw=2.0, label="Fitted parabola")
-        ax_para.axvline(w.freq_raw_hz, color="#6b7280", lw=1.1, ls="--", label=f"Discrete bin = {w.freq_raw_hz:+.3f} Hz")
-        ax_para.axvline(w.freq_interp_hz, color="#9333ea", lw=1.8, label=f"Interp peak = {w.freq_interp_hz:+.3f} Hz")
-        ax_para.scatter([w.freq_interp_hz], [p_peak], color="#9333ea", marker="D", s=55, zorder=6)
-
-        cand_note = (
-            f"Final: {w.final_rpm:.1f} RPM"
-            if w.gate_status == "PASS"
-            else f"Candidate: {w.raw_rpm_candidate:.1f} RPM → 0.0 ({w.gate_status})"
-        )
-        ax_para.text(
-            0.02,
-            0.95,
-            f"k_peak = {w.k_peak} | δ = {w.delta:+.3f} bin | Δf = {df_hz:.3f} Hz ({df_hz * 60:.1f} RPM/bin)\n{cand_note}",
-            transform=ax_para.transAxes,
-            va="top",
-            ha="left",
-            fontsize=7.9,
-            fontweight="bold",
-            color="#1e293b",
-            bbox=dict(boxstyle="round,pad=0.25", facecolor="#f8fafc", edgecolor="#94a3b8", alpha=0.92),
-        )
-        ax_para.set_ylim(bottom=0.0, top=max(float(np.max(neigh_mags)), float(np.max(p_grid)), 1.0) * 1.34)
-        ax_para.set_title(
-            "7. Post-FFT Parabolic Sub-Bin Peak Interpolation",
-            loc="left",
-            fontsize=9.5,
-            fontweight="bold",
-        )
-
-    ax_para.set_ylabel(fft_label, fontsize=8.5)
-    ax_para.set_xlabel("Frequency Around Peak (Hz)", fontsize=8.5)
-    ax_para.grid(True, alpha=0.28)
-    ax_para.legend(loc="lower right", fontsize=7.2, framealpha=0.85)
-
-    # ------------------------------------------------------------------
-    # Panel 6 (2, 1): Window Centers & Final Interpolated RPM
+    # Panel 4 (1, 1): Window Centers & Final Interpolated RPM
     # ------------------------------------------------------------------
     if show_gyro and result.gyro_rpm is not None:
         ax_out.plot(
@@ -1253,7 +1050,7 @@ def render_pipeline_figure(
         fontweight="bold",
     )
     ax_out.set_ylabel("Spin Rate (RPM)", fontsize=8.5)
-    ax_out.set_xlabel("Time (s)  [Click panels 1 or 6 to select window]", fontsize=8.5)
+    ax_out.set_xlabel("Time (s)  [Click panels 1 or 4 to select window]", fontsize=8.5)
     ax_out.set_ylim(bottom=-5.0)
     ax_out.grid(True, alpha=0.28)
     ax_out.legend(loc="upper right", fontsize=7.2, ncol=2, framealpha=0.85)
