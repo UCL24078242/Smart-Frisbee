@@ -1,10 +1,12 @@
-"""Interactive Tkinter + Matplotlib step-by-step visualizer for Magnetometer RPM (CFFT).
+"""Interactive Tkinter + Matplotlib step-by-step visualizer for Magnetometer RPM (FFT).
 
-Reproduces the exact Lee et al. (2018) moving-window Complex FFT pipeline from
-``frisbee_analyzer/io.py`` (``_estimate_mag_spin_cfft`` / ``MagSpinConfig``) and plots
-every stage — especially the post-FFT frequency spectrum, valid-bin peak selection,
-SNR gate, parabolic sub-bin interpolation, and final RPM timeline — while allowing
-runtime CSV and folder switching without restarting the script.
+Supports both:
+- **App (2-Axis CFFT + Gates)**: exact ``frisbee_analyzer/io.py`` moving-window Complex FFT
+  pipeline (mean removal, 4.5 µT AC gate, Hann taper, valid-bin mask, 3x SNR gate,
+  and parabolic sub-bin interpolation).
+- **Paper (Lee et al. 2018)**: original (P-1)–(P-7) zero-padded moving-window FFT
+  (rectangular window, recommended 2^14 = 16,384 FFT length, unconstrained argmax,
+  and discrete (PE1)/(PE2) ``Freq(j) * 360`` calculation).
 """
 
 from __future__ import annotations
@@ -22,10 +24,24 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 import numpy as np
 import pandas as pd
+from scipy import signal as sp_signal
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "Data Collection"
 REQUIRED_COLUMNS: tuple[str, ...] = ("timestamp_ms", "mx_ut", "my_ut")
 ALL_FOLDERS_LABEL = "All folders"
+
+METHOD_APP = "App (2-Axis CFFT + Gates)"
+METHOD_PAPER = "Paper (Lee et al. 2018)"
+METHOD_OPTIONS: tuple[str, ...] = (METHOD_APP, METHOD_PAPER)
+
+PAPER_AXIS_LABELS: dict[str, str] = {
+    "mx_ut": "mx_ut",
+    "my_ut": "my_ut",
+    "complex": "Complex (mx+j·my)",
+}
+PAPER_AXIS_FROM_LABEL: dict[str, str] = {v: k for k, v in PAPER_AXIS_LABELS.items()}
+PAPER_AXIS_OPTIONS: tuple[str, ...] = tuple(PAPER_AXIS_LABELS.values())
+
 FFT_PRESETS: dict[str, int | None] = {
     "512 total (fast default)": 512,
     "2048 total": 2048,
@@ -45,7 +61,7 @@ class CsvEntry:
 
 @dataclass(frozen=True)
 class MagRpmParams:
-    """Parameters matching ``frisbee_analyzer.io.MagSpinConfig``."""
+    """Parameters governing App CFFT and Paper (Lee et al. 2018) magnetometer RPM modes."""
 
     window_size: int = 128
     zero_pad_k: int = 384
@@ -54,6 +70,13 @@ class MagRpmParams:
     min_spin_hz: float = 0.5
     min_ac_field_ut: float = 4.5
     min_peak_snr: float = 3.0
+    method: str = "app"
+    paper_axis: str = "mx_ut"
+    paper_remove_mean: bool = True
+    lowpass_enabled: bool = False
+    lowpass_cutoff_hz: float = 60.0
+    deadband_enabled: bool = False
+    deadband_ut: float = 1.0
 
     @property
     def fft_size(self) -> int:
@@ -62,7 +85,7 @@ class MagRpmParams:
 
 @dataclass
 class WindowStepData:
-    """Intermediate signals and post-FFT diagnostics for one sliding window."""
+    """Scalar intermediate diagnostics for one sliding window."""
 
     center_idx: int
     start: int
@@ -70,13 +93,8 @@ class WindowStepData:
     t_center: float
     t_start: float
     t_end: float
-    bx_ac: np.ndarray
-    by_ac: np.ndarray
-    bx_win: np.ndarray
-    by_win: np.ndarray
     max_ac_ut: float
     passed_ac_gate: bool
-    mags: np.ndarray
     k_peak: int
     peak_mag: float
     median_mag: float
@@ -98,6 +116,18 @@ class WindowStepData:
 
 
 @dataclass
+class WindowVisualDetail:
+    """On-demand arrays for visualizing one selected sliding window."""
+
+    bx_ac: np.ndarray
+    by_ac: np.ndarray
+    bx_win: np.ndarray
+    by_win: np.ndarray
+    paper_sig: np.ndarray
+    mags: np.ndarray
+
+
+@dataclass
 class MagRpmPipelineResult:
     """Complete output and per-window step trace of the magnetometer RPM pipeline."""
 
@@ -105,10 +135,15 @@ class MagRpmPipelineResult:
     mx: np.ndarray
     my: np.ndarray
     mz: np.ndarray | None
+    mx_raw: np.ndarray
+    my_raw: np.ndarray
+    lpf_applied: bool
     gyro_rpm: np.ndarray | None
     fs_hz: float
     win_len: int
     fft_size: int
+    method: str
+    is_one_sided: bool
     freq_arr: np.ndarray
     valid_mask: np.ndarray
     centers: list[int]
@@ -194,8 +229,133 @@ def _compute_dt_columns(millis: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.
     return t_s, dt_ms, dt_ms / 1000.0
 
 
+def apply_lowpass_equiripple(
+    x: np.ndarray,
+    fs_hz: float,
+    cutoff_hz: float,
+    numtaps: int = 51,
+) -> tuple[np.ndarray, bool]:
+    """Apply a zero-phase Equiripple FIR low-pass filter (Parks-McClellan + filtfilt)."""
+    n = len(x)
+    if n < 12 or fs_hz <= 0.0 or cutoff_hz <= 0.0:
+        return x.copy(), False
+    nyquist = 0.5 * fs_hz
+    if cutoff_hz >= nyquist * 0.96:
+        return x.copy(), False
+
+    x_clean = x.astype(float, copy=True)
+    if not np.all(np.isfinite(x_clean)):
+        valid = np.isfinite(x_clean)
+        if int(np.sum(valid)) < 12:
+            return x.copy(), False
+        x_clean = np.interp(np.arange(n, dtype=float), np.flatnonzero(valid), x_clean[valid])
+
+    tw = max(0.05 * nyquist, min(0.15 * nyquist, 0.20 * cutoff_hz))
+    f_pass = cutoff_hz - 0.5 * tw
+    f_stop = cutoff_hz + 0.5 * tw
+    if f_pass < 0.01 * nyquist:
+        f_pass = max(0.25 * cutoff_hz, 0.005 * nyquist)
+        f_stop = min(nyquist * 0.99, max(cutoff_hz + 0.5 * tw, f_pass + 0.02 * nyquist))
+    if f_stop > nyquist * 0.985:
+        f_stop = nyquist * 0.985
+        f_pass = max(0.005 * nyquist, min(f_pass, f_stop - 0.02 * nyquist))
+    if not (0.0 < f_pass < f_stop < nyquist):
+        return x.copy(), False
+
+    taps = min(int(numtaps), (n - 2) // 3)
+    if taps % 2 == 0:
+        taps -= 1
+    if taps < 5:
+        return x.copy(), False
+
+    try:
+        coeffs = sp_signal.remez(taps, [0.0, f_pass, f_stop, nyquist], [1.0, 0.0], fs=fs_hz)
+    except ValueError:
+        fallback_taps = min(taps, 31)
+        if fallback_taps % 2 == 0:
+            fallback_taps -= 1
+        if fallback_taps < 5:
+            return x.copy(), False
+        fb_pass = max(0.005 * nyquist, cutoff_hz - 0.08 * nyquist)
+        fb_stop = min(0.99 * nyquist, cutoff_hz + 0.08 * nyquist)
+        if not (0.0 < fb_pass < fb_stop < nyquist):
+            return x.copy(), False
+        try:
+            coeffs = sp_signal.remez(
+                fallback_taps, [0.0, fb_pass, fb_stop, nyquist], [1.0, 0.0], fs=fs_hz
+            )
+        except ValueError:
+            return x.copy(), False
+
+    dc_gain = float(np.sum(coeffs))
+    if abs(dc_gain) > 1e-12:
+        coeffs = coeffs / dc_gain
+
+    x_mean = float(np.mean(x_clean))
+    y = sp_signal.filtfilt(coeffs, [1.0], x_clean - x_mean) + x_mean
+    return y, True
+
+
+def _compute_window_signals_and_fft(
+    mx_seg: np.ndarray,
+    my_seg: np.ndarray,
+    hann: np.ndarray,
+    fft_size: int,
+    params: MagRpmParams,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Compute window signals and FFT magnitudes for either App or Paper mode."""
+    if params.method == "paper":
+        bx_ac = mx_seg - np.mean(mx_seg) if params.paper_remove_mean else mx_seg.copy()
+        by_ac = my_seg - np.mean(my_seg) if params.paper_remove_mean else my_seg.copy()
+        bx_win = bx_ac
+        by_win = by_ac
+        if params.paper_axis == "mx_ut":
+            paper_sig = bx_ac
+            mags = np.abs(np.fft.rfft(paper_sig, n=fft_size))
+        elif params.paper_axis == "my_ut":
+            paper_sig = by_ac
+            mags = np.abs(np.fft.rfft(paper_sig, n=fft_size))
+        else:
+            paper_sig = bx_ac + 1j * by_ac
+            mags = np.abs(np.fft.fft(paper_sig, n=fft_size))
+        return bx_ac, by_ac, bx_win, by_win, paper_sig, mags
+
+    bx_ac = mx_seg - np.mean(mx_seg)
+    by_ac = my_seg - np.mean(my_seg)
+    bx_win = bx_ac * hann
+    by_win = by_ac * hann
+    z = bx_win + 1j * by_win
+    mags = np.abs(np.fft.fft(z, n=fft_size))
+    return bx_ac, by_ac, bx_win, by_win, z, mags
+
+
+def compute_window_detail(
+    result: MagRpmPipelineResult,
+    win_idx: int,
+    params: MagRpmParams,
+) -> WindowVisualDetail:
+    """Recompute the window waveform and FFT magnitude arrays on demand for plotting."""
+    w = result.windows[win_idx]
+    hann = np.hanning(result.win_len)
+    bx_ac, by_ac, bx_win, by_win, paper_sig, mags = _compute_window_signals_and_fft(
+        result.mx[w.start : w.end],
+        result.my[w.start : w.end],
+        hann,
+        result.fft_size,
+        params,
+    )
+    return WindowVisualDetail(
+        bx_ac=bx_ac,
+        by_ac=by_ac,
+        bx_win=bx_win,
+        by_win=by_win,
+        paper_sig=paper_sig,
+        mags=mags,
+    )
+
+
 def compute_mag_rpm_steps(df: pd.DataFrame, params: MagRpmParams) -> MagRpmPipelineResult:
-    """Run the moving-window CFFT RPM pipeline and capture every intermediate step."""
+    """Run the moving-window FFT RPM pipeline (App or Paper) and capture step diagnostics."""
     work = df.copy()
     for col in ("timestamp_ms", "mx_ut", "my_ut"):
         work[col] = pd.to_numeric(work[col], errors="coerce")
@@ -207,20 +367,28 @@ def compute_mag_rpm_steps(df: pd.DataFrame, params: MagRpmParams) -> MagRpmPipel
     work = work.dropna(subset=["timestamp_ms"]).reset_index(drop=True)
     millis = work["timestamp_ms"].to_numpy(dtype=float)
     n = len(millis)
+    is_paper = params.method == "paper"
+    is_one_sided = is_paper and params.paper_axis in ("mx_ut", "my_ut")
 
     if n == 0:
         empty = np.array([], dtype=float)
+        spec_len = (params.fft_size // 2 + 1) if is_one_sided else params.fft_size
         return MagRpmPipelineResult(
             t_s=empty,
             mx=empty,
             my=empty,
             mz=None,
+            mx_raw=empty,
+            my_raw=empty,
+            lpf_applied=False,
             gyro_rpm=None,
             fs_hz=300.0,
             win_len=0,
             fft_size=params.fft_size,
-            freq_arr=np.zeros(params.fft_size, dtype=float),
-            valid_mask=np.zeros(params.fft_size, dtype=bool),
+            method=params.method,
+            is_one_sided=is_one_sided,
+            freq_arr=np.zeros(spec_len, dtype=float),
+            valid_mask=np.zeros(spec_len, dtype=bool),
             centers=[],
             windows=[],
             center_dps=empty,
@@ -232,6 +400,8 @@ def compute_mag_rpm_steps(df: pd.DataFrame, params: MagRpmParams) -> MagRpmPipel
     t_s, _dt_ms, dt_s = _compute_dt_columns(millis)
     mx = work["mx_ut"].to_numpy(dtype=float)
     my = work["my_ut"].to_numpy(dtype=float)
+    mx_raw = mx.copy()
+    my_raw = my.copy()
     mz = work["mz_ut"].to_numpy(dtype=float) if "mz_ut" in work.columns else None
     gyro_rpm = (
         np.abs(work["gz_dps"].to_numpy(dtype=float)) / 6.0
@@ -247,11 +417,28 @@ def compute_mag_rpm_steps(df: pd.DataFrame, params: MagRpmParams) -> MagRpmPipel
         if not np.isfinite(fs_hz) or fs_hz <= 0.0:
             fs_hz = 300.0
 
+    lpf_applied = False
+    if params.lowpass_enabled and params.lowpass_cutoff_hz > 0.0:
+        mx_filt, ok_x = apply_lowpass_equiripple(mx, fs_hz, float(params.lowpass_cutoff_hz))
+        my_filt, ok_y = apply_lowpass_equiripple(my, fs_hz, float(params.lowpass_cutoff_hz))
+        if ok_x and ok_y:
+            mx = mx_filt
+            my = my_filt
+            lpf_applied = True
+
     fft_size = params.fft_size
-    k_idx = np.arange(fft_size)
-    signed_k_arr = np.where(k_idx > fft_size // 2, k_idx - fft_size, k_idx)
-    freq_arr = signed_k_arr * (fs_hz / fft_size)
-    valid_mask = (k_idx != 0) & (np.abs(freq_arr) >= float(params.min_spin_hz))
+    if is_one_sided:
+        rfft_len = fft_size // 2 + 1
+        freq_arr = np.arange(rfft_len, dtype=float) * (fs_hz / fft_size)
+        valid_mask = np.ones(rfft_len, dtype=bool)
+    else:
+        k_idx = np.arange(fft_size)
+        signed_k_arr = np.where(k_idx > fft_size // 2, k_idx - fft_size, k_idx)
+        freq_arr = signed_k_arr * (fs_hz / fft_size)
+        if is_paper:
+            valid_mask = np.ones(fft_size, dtype=bool)
+        else:
+            valid_mask = (k_idx != 0) & (np.abs(freq_arr) >= float(params.min_spin_hz))
 
     if n < 4 or not np.any(valid_mask):
         zeros = np.zeros(n, dtype=float)
@@ -260,10 +447,15 @@ def compute_mag_rpm_steps(df: pd.DataFrame, params: MagRpmParams) -> MagRpmPipel
             mx=mx,
             my=my,
             mz=mz,
+            mx_raw=mx_raw,
+            my_raw=my_raw,
+            lpf_applied=lpf_applied,
             gyro_rpm=gyro_rpm,
             fs_hz=fs_hz,
             win_len=min(max(4, int(params.window_size)), n),
             fft_size=fft_size,
+            method=params.method,
+            is_one_sided=is_one_sided,
             freq_arr=freq_arr,
             valid_mask=valid_mask,
             centers=[],
@@ -293,56 +485,104 @@ def compute_mag_rpm_steps(df: pd.DataFrame, params: MagRpmParams) -> MagRpmPipel
             end = n
             start = max(0, end - win_len)
 
-        bx_ac = mx[start:end] - np.mean(mx[start:end])
-        by_ac = my[start:end] - np.mean(my[start:end])
-        max_ac_ut = max(float(np.max(np.abs(bx_ac))), float(np.max(np.abs(by_ac))))
-        passed_ac_gate = max_ac_ut >= float(params.min_ac_field_ut)
-
-        bx_win = bx_ac * hann
-        by_win = by_ac * hann
-        z = bx_win + 1j * by_win
-
-        mags = np.abs(np.fft.fft(z, n=fft_size))
-        mags_valid = np.where(valid_mask, mags, -1.0)
-        k_peak = int(np.argmax(mags_valid))
-        peak_mag = float(mags_valid[k_peak])
-        median_mag = float(np.median(mags[valid_mask]))
-        if median_mag > 0.0:
-            snr = peak_mag / median_mag
-        elif peak_mag > 0.0:
-            snr = float("inf")
+        mx_seg = mx[start:end]
+        my_seg = my[start:end]
+        if is_paper and params.paper_axis == "mx_ut":
+            max_ac_ut = float(np.max(np.abs(mx_seg - np.mean(mx_seg))))
+        elif is_paper and params.paper_axis == "my_ut":
+            max_ac_ut = float(np.max(np.abs(my_seg - np.mean(my_seg))))
         else:
-            snr = 0.0
-
-        passed_snr_gate = not (
-            peak_mag <= 0.0 or (median_mag > 0.0 and peak_mag < float(params.min_peak_snr) * median_mag)
+            max_ac_ut = max(
+                float(np.max(np.abs(mx_seg - np.mean(mx_seg)))),
+                float(np.max(np.abs(my_seg - np.mean(my_seg)))),
+            )
+        passed_deadband = (not params.deadband_enabled) or (max_ac_ut >= float(params.deadband_ut))
+        _bx_ac, _by_ac, _bx_win, _by_win, _sig, mags = _compute_window_signals_and_fft(
+            mx_seg, my_seg, hann, fft_size, params
         )
 
-        k_prev = (k_peak - 1) % fft_size
-        k_next = (k_peak + 1) % fft_size
-        alpha = float(mags[k_prev])
-        beta = float(mags[k_peak])
-        gamma = float(mags[k_next])
-        denom = alpha - 2.0 * beta + gamma
-        delta = 0.5 * (alpha - gamma) / denom if abs(denom) > 1e-12 else 0.0
-        delta = max(-0.5, min(0.5, delta))
+        if is_paper:
+            passed_ac_gate = passed_deadband
+            passed_snr_gate = True
+            k_peak = int(np.argmax(mags))
+            peak_mag = float(mags[k_peak])
+            median_mag = float(np.median(mags))
+            if median_mag > 0.0:
+                snr = peak_mag / median_mag
+            elif peak_mag > 0.0:
+                snr = float("inf")
+            else:
+                snr = 0.0
 
-        k_interp = k_peak + delta
-        signed_k_raw = float(k_peak - fft_size if k_peak > fft_size / 2.0 else k_peak)
-        signed_k_interp = k_interp - fft_size if k_interp > fft_size / 2.0 else k_interp
-        freq_raw_hz = signed_k_raw * fs_hz / fft_size
-        freq_interp_hz = signed_k_interp * fs_hz / fft_size
-        raw_rpm_candidate = abs(freq_interp_hz) * 60.0
-
-        if not passed_ac_gate:
-            gate_status = "FAIL_AC"
-            final_dps = 0.0
-        elif not passed_snr_gate:
-            gate_status = "FAIL_SNR"
-            final_dps = 0.0
+            n_bins = len(mags)
+            k_prev = max(0, k_peak - 1) if is_one_sided else (k_peak - 1) % fft_size
+            k_next = min(n_bins - 1, k_peak + 1) if is_one_sided else (k_peak + 1) % fft_size
+            alpha = float(mags[k_prev])
+            beta = float(mags[k_peak])
+            gamma = float(mags[k_next])
+            delta = 0.0
+            k_interp = float(k_peak)
+            signed_k_raw = (
+                float(k_peak)
+                if is_one_sided
+                else float(k_peak - fft_size if k_peak > fft_size / 2.0 else k_peak)
+            )
+            signed_k_interp = signed_k_raw
+            freq_raw_hz = float(freq_arr[k_peak])
+            freq_interp_hz = freq_raw_hz
+            raw_rpm_candidate = abs(freq_raw_hz) * 60.0
+            if not passed_deadband:
+                gate_status = "FAIL_DEADBAND"
+                final_dps = 0.0
+            else:
+                gate_status = "PASS"
+                final_dps = freq_raw_hz * 360.0
         else:
-            gate_status = "PASS"
-            final_dps = freq_interp_hz * 360.0
+            passed_ac_gate = max_ac_ut >= float(params.min_ac_field_ut)
+            mags_valid = np.where(valid_mask, mags, -1.0)
+            k_peak = int(np.argmax(mags_valid))
+            peak_mag = float(mags_valid[k_peak])
+            median_mag = float(np.median(mags[valid_mask]))
+            if median_mag > 0.0:
+                snr = peak_mag / median_mag
+            elif peak_mag > 0.0:
+                snr = float("inf")
+            else:
+                snr = 0.0
+
+            passed_snr_gate = not (
+                peak_mag <= 0.0
+                or (median_mag > 0.0 and peak_mag < float(params.min_peak_snr) * median_mag)
+            )
+
+            k_prev = (k_peak - 1) % fft_size
+            k_next = (k_peak + 1) % fft_size
+            alpha = float(mags[k_prev])
+            beta = float(mags[k_peak])
+            gamma = float(mags[k_next])
+            denom = alpha - 2.0 * beta + gamma
+            delta = 0.5 * (alpha - gamma) / denom if abs(denom) > 1e-12 else 0.0
+            delta = max(-0.5, min(0.5, delta))
+
+            k_interp = k_peak + delta
+            signed_k_raw = float(k_peak - fft_size if k_peak > fft_size / 2.0 else k_peak)
+            signed_k_interp = k_interp - fft_size if k_interp > fft_size / 2.0 else k_interp
+            freq_raw_hz = signed_k_raw * fs_hz / fft_size
+            freq_interp_hz = signed_k_interp * fs_hz / fft_size
+            raw_rpm_candidate = abs(freq_interp_hz) * 60.0
+
+            if not passed_deadband:
+                gate_status = "FAIL_DEADBAND"
+                final_dps = 0.0
+            elif not passed_ac_gate:
+                gate_status = "FAIL_AC"
+                final_dps = 0.0
+            elif not passed_snr_gate:
+                gate_status = "FAIL_SNR"
+                final_dps = 0.0
+            else:
+                gate_status = "PASS"
+                final_dps = freq_interp_hz * 360.0
 
         center_dps[idx] = final_dps
         windows.append(
@@ -353,13 +593,8 @@ def compute_mag_rpm_steps(df: pd.DataFrame, params: MagRpmParams) -> MagRpmPipel
                 t_center=float(t_s[c]),
                 t_start=float(t_s[start]),
                 t_end=float(t_s[end - 1]),
-                bx_ac=bx_ac,
-                by_ac=by_ac,
-                bx_win=bx_win,
-                by_win=by_win,
                 max_ac_ut=max_ac_ut,
                 passed_ac_gate=passed_ac_gate,
-                mags=mags,
                 k_peak=k_peak,
                 peak_mag=peak_mag,
                 median_mag=median_mag,
@@ -389,10 +624,15 @@ def compute_mag_rpm_steps(df: pd.DataFrame, params: MagRpmParams) -> MagRpmPipel
         mx=mx,
         my=my,
         mz=mz,
+        mx_raw=mx_raw,
+        my_raw=my_raw,
+        lpf_applied=lpf_applied,
         gyro_rpm=gyro_rpm,
         fs_hz=fs_hz,
         win_len=win_len,
         fft_size=fft_size,
+        method=params.method,
+        is_one_sided=is_one_sided,
         freq_arr=freq_arr,
         valid_mask=valid_mask,
         centers=centers,
@@ -408,15 +648,16 @@ def _status_badge_style(gate_status: str) -> tuple[str, str]:
     """Return (edge_color, face_color) for status callout boxes."""
     if gate_status == "PASS":
         return "#15803d", "#dcfce7"
-    if gate_status == "FAIL_AC":
+    if gate_status in ("FAIL_AC", "FAIL_DEADBAND"):
         return "#b91c1c", "#fee2e2"
     return "#b45309", "#fef3c7"
 
 
-def _add_rpm_top_axis(ax: Axes) -> None:
+def _add_rpm_top_axis(ax: Axes, is_one_sided: bool = False) -> None:
     """Add a synced top x-axis showing RPM = f * 60 alongside frequency in Hz."""
     sec = ax.secondary_xaxis("top", functions=(lambda f: f * 60.0, lambda rpm: rpm / 60.0))
-    sec.set_xlabel("Equivalent Spin (signed RPM = Hz × 60)", fontsize=8, labelpad=4)
+    label = "Equivalent Spin (RPM = Hz × 60)" if is_one_sided else "Equivalent Spin (signed RPM = Hz × 60)"
+    sec.set_xlabel(label, fontsize=8, labelpad=4)
     sec.tick_params(labelsize=7.5)
 
 
@@ -453,6 +694,8 @@ def render_pipeline_figure(
 
     win_idx = max(0, min(win_idx, len(result.windows) - 1))
     w = result.windows[win_idx]
+    detail = compute_window_detail(result, win_idx, params)
+    is_paper = result.method == "paper"
 
     axes = fig.subplots(3, 2)
     ax_raw: Axes = axes[0, 0]
@@ -465,8 +708,30 @@ def render_pipeline_figure(
     # ------------------------------------------------------------------
     # Panel 1 (0, 0): Step 1 — Raw Magnetometer & Sliding Window
     # ------------------------------------------------------------------
-    ax_raw.plot(result.t_s, result.mx, color="#d62728", lw=0.9, label="mx_ut (Re(z))")
-    ax_raw.plot(result.t_s, result.my, color="#2ca02c", lw=0.9, label="my_ut (Im(z))")
+    if is_paper and params.paper_axis == "mx_ut":
+        if result.lpf_applied:
+            ax_raw.plot(result.t_s, result.mx_raw, color="#fca5a5", lw=0.7, alpha=0.45, label="mx_ut (raw)")
+            ax_raw.plot(result.t_s, result.mx, color="#d62728", lw=1.1, label="mx_ut (LPF selected)")
+        else:
+            ax_raw.plot(result.t_s, result.mx, color="#d62728", lw=1.1, label="mx_ut (selected)")
+        ax_raw.plot(result.t_s, result.my, color="#2ca02c", lw=0.75, ls=":", alpha=0.45, label="my_ut (unused)")
+    elif is_paper and params.paper_axis == "my_ut":
+        ax_raw.plot(result.t_s, result.mx, color="#d62728", lw=0.75, ls=":", alpha=0.45, label="mx_ut (unused)")
+        if result.lpf_applied:
+            ax_raw.plot(result.t_s, result.my_raw, color="#86efac", lw=0.7, alpha=0.55, label="my_ut (raw)")
+            ax_raw.plot(result.t_s, result.my, color="#2ca02c", lw=1.1, label="my_ut (LPF selected)")
+        else:
+            ax_raw.plot(result.t_s, result.my, color="#2ca02c", lw=1.1, label="my_ut (selected)")
+    else:
+        if result.lpf_applied:
+            ax_raw.plot(result.t_s, result.mx_raw, color="#fca5a5", lw=0.7, alpha=0.45, label="mx_ut (raw)")
+            ax_raw.plot(result.t_s, result.my_raw, color="#86efac", lw=0.7, alpha=0.45, label="my_ut (raw)")
+            ax_raw.plot(result.t_s, result.mx, color="#d62728", lw=0.95, label="mx_ut (LPF Re(z))")
+            ax_raw.plot(result.t_s, result.my, color="#2ca02c", lw=0.95, label="my_ut (LPF Im(z))")
+        else:
+            ax_raw.plot(result.t_s, result.mx, color="#d62728", lw=0.9, label="mx_ut (Re(z))")
+            ax_raw.plot(result.t_s, result.my, color="#2ca02c", lw=0.9, label="my_ut (Im(z))")
+
     if show_mz and result.mz is not None:
         ax_raw.plot(
             result.t_s,
@@ -474,16 +739,23 @@ def render_pipeline_figure(
             color="#1f77b4",
             lw=0.8,
             ls=":",
-            alpha=0.45,
+            alpha=0.35 if is_paper else 0.45,
             label="mz_ut (unused)",
         )
     ax_raw.axvspan(w.t_start, w.t_end, color="#f59e0b", alpha=0.20, label="Active window")
     ax_raw.axvline(w.t_center, color="#111827", lw=1.2, ls="--")
     win_dur_s = w.t_end - w.t_start
+    p1_prefix = "(P-1/P-3)" if is_paper else "1."
+    if result.lpf_applied:
+        lpf_tag = f" [LPF {params.lowpass_cutoff_hz:.1f} Hz]"
+    elif params.lowpass_enabled:
+        lpf_tag = f" [LPF {params.lowpass_cutoff_hz:.1f} Hz skipped]"
+    else:
+        lpf_tag = ""
     ax_raw.set_title(
-        f"1. Raw Magnetometer & Window [{w.start}:{w.end}] ({result.win_len} samp ≈ {win_dur_s:.3f} s)",
+        f"{p1_prefix} Raw Magnetometer{lpf_tag} & Win [{w.start}:{w.end}] ({win_dur_s:.2f}s)",
         loc="left",
-        fontsize=9.5,
+        fontsize=9,
         fontweight="bold",
     )
     ax_raw.set_ylabel("Field (µT)", fontsize=8.5)
@@ -492,48 +764,157 @@ def render_pipeline_figure(
     ax_raw.legend(loc="upper right", fontsize=7.5, ncol=2, framealpha=0.85)
 
     # ------------------------------------------------------------------
-    # Panel 2 (0, 1): Steps 2–3 — Mean Removal, AC Gate & Hann Window
+    # Panel 2 (0, 1): Window Preprocessing (App Gates+Hann vs Paper Rect+Pad)
     # ------------------------------------------------------------------
-    t_win_ms = (result.t_s[w.start : w.end] - w.t_center) * 1000.0
-    ax_win.plot(t_win_ms, w.bx_ac, color="#fca5a5", lw=1.0, ls="--", label="bx_ac (mean-sub)")
-    ax_win.plot(t_win_ms, w.by_ac, color="#86efac", lw=1.0, ls="--", label="by_ac (mean-sub)")
-    ax_win.plot(t_win_ms, w.bx_win, color="#dc2626", lw=1.25, label="Re(z) = bx_ac·Hann")
-    ax_win.plot(t_win_ms, w.by_win, color="#16a34a", lw=1.25, label="Im(z) = by_ac·Hann")
-    ax_win.axhline(params.min_ac_field_ut, color="#ea580c", lw=1.0, ls=":", label=f"±{params.min_ac_field_ut:.1f} µT gate")
-    ax_win.axhline(-params.min_ac_field_ut, color="#ea580c", lw=1.0, ls=":")
-    ax_win.axhline(0.0, color="#9ca3af", lw=0.6)
+    if is_paper:
+        dt_ms = 1000.0 / result.fs_hz
+        t_win_ms = np.arange(result.win_len, dtype=float) * dt_ms
+        pad_preview = min(64, max(0, result.fft_size - result.win_len))
+        t_pad_ms = (result.win_len + np.arange(pad_preview, dtype=float)) * dt_ms
 
-    ac_edge, ac_face = _status_badge_style("PASS" if w.passed_ac_gate else "FAIL_AC")
-    ac_label = "PASS" if w.passed_ac_gate else "FAIL → 0 RPM"
-    ax_win.text(
-        0.02,
-        0.95,
-        f"Gate 1 (AC): max|AC| = {w.max_ac_ut:.2f} µT  (min {params.min_ac_field_ut:.1f} µT) → {ac_label}",
-        transform=ax_win.transAxes,
-        va="top",
-        ha="left",
-        fontsize=8,
-        fontweight="bold",
-        color=ac_edge,
-        bbox=dict(boxstyle="round,pad=0.25", facecolor=ac_face, edgecolor=ac_edge, alpha=0.9),
-    )
-    ax_win.set_title(
-        "2–3. Window Mean Removal, AC Threshold & Hann Taper",
-        loc="left",
-        fontsize=9.5,
-        fontweight="bold",
-    )
-    ax_win.set_ylabel("AC Field (µT)", fontsize=8.5)
-    ax_win.set_xlabel("Time Relative to Window Center (ms)", fontsize=8.5)
-    ax_win.grid(True, alpha=0.28)
-    ax_win.legend(loc="lower right", fontsize=7.2, ncol=2, framealpha=0.85)
+        if params.paper_axis == "complex":
+            ax_win.plot(t_win_ms, detail.bx_ac, color="#dc2626", lw=1.2, label="Re = mx (rect)")
+            ax_win.plot(t_win_ms, detail.by_ac, color="#16a34a", lw=1.2, label="Im = my (rect)")
+        else:
+            axis_color = "#dc2626" if params.paper_axis == "mx_ut" else "#16a34a"
+            ax_win.plot(
+                t_win_ms,
+                detail.paper_sig,
+                color=axis_color,
+                lw=1.3,
+                label=f"{params.paper_axis} (rectangular)",
+            )
+
+        if pad_preview > 0:
+            ax_win.plot(
+                t_pad_ms,
+                np.zeros(pad_preview, dtype=float),
+                color="#2563eb",
+                lw=1.3,
+                ls="--",
+                label=f"Zero pad (+{result.fft_size - result.win_len:,} → N={result.fft_size:,})",
+            )
+            ax_win.axvspan(
+                t_win_ms[-1],
+                t_pad_ms[-1],
+                color="#dbeafe",
+                alpha=0.45,
+            )
+        ax_win.axhline(0.0, color="#9ca3af", lw=0.6)
+        if params.deadband_enabled:
+            db_center = 0.0 if params.paper_remove_mean else float(np.mean(np.real(detail.paper_sig)))
+            ax_win.axhspan(
+                db_center - params.deadband_ut,
+                db_center + params.deadband_ut,
+                color="#ef4444",
+                alpha=0.10,
+            )
+            ax_win.axhline(
+                db_center + params.deadband_ut,
+                color="#dc2626",
+                lw=0.9,
+                ls=":",
+                label=f"±{params.deadband_ut:.1f} µT deadband",
+            )
+            ax_win.axhline(db_center - params.deadband_ut, color="#dc2626", lw=0.9, ls=":")
+
+        mean_tag = "ON" if params.paper_remove_mean else "OFF"
+        lpf_badge = f" | LPF {params.lowpass_cutoff_hz:.0f}Hz" if result.lpf_applied else ""
+        if params.deadband_enabled:
+            if w.gate_status == "FAIL_DEADBAND":
+                badge_edge, badge_face = _status_badge_style("FAIL_DEADBAND")
+                badge_text = (
+                    f"Deadband (±{params.deadband_ut:.1f} µT): max|AC|={w.max_ac_ut:.2f} µT → IGNORED (0 RPM)"
+                )
+            else:
+                badge_edge, badge_face = "#1d4ed8", "#eff6ff"
+                badge_text = (
+                    f"Paper (P-3): Rect | Mean-sub: {mean_tag}{lpf_badge} | "
+                    f"Deadband ±{params.deadband_ut:.1f} µT: PASS ({w.max_ac_ut:.2f} µT)"
+                )
+        else:
+            badge_edge, badge_face = "#1d4ed8", "#eff6ff"
+            lpf_full = f" | Equiripple LPF: {params.lowpass_cutoff_hz:.1f} Hz" if result.lpf_applied else ""
+            badge_text = f"Paper (P-3): Rectangular (no Hann, no AC gate) | Mean-sub: {mean_tag}{lpf_full}"
+
+        ax_win.text(
+            0.02,
+            0.95,
+            badge_text,
+            transform=ax_win.transAxes,
+            va="top",
+            ha="left",
+            fontsize=7.8,
+            fontweight="bold",
+            color=badge_edge,
+            bbox=dict(boxstyle="round,pad=0.25", facecolor=badge_face, edgecolor=badge_edge, alpha=0.92),
+        )
+        ax_win.set_title(
+            "(P-2/P-3) Rectangular Window & Zero-Padding Preview",
+            loc="left",
+            fontsize=9.5,
+            fontweight="bold",
+        )
+        ax_win.set_ylabel("Field (µT)", fontsize=8.5)
+        ax_win.set_xlabel("Sample Time in Padded Window (ms)", fontsize=8.5)
+        ax_win.grid(True, alpha=0.28)
+        ax_win.legend(loc="lower right", fontsize=7.3, framealpha=0.88)
+    else:
+        t_win_ms = (result.t_s[w.start : w.end] - w.t_center) * 1000.0
+        ax_win.plot(t_win_ms, detail.bx_ac, color="#fca5a5", lw=1.0, ls="--", label="bx_ac (mean-sub)")
+        ax_win.plot(t_win_ms, detail.by_ac, color="#86efac", lw=1.0, ls="--", label="by_ac (mean-sub)")
+        ax_win.plot(t_win_ms, detail.bx_win, color="#dc2626", lw=1.25, label="Re(z) = bx_ac·Hann")
+        ax_win.plot(t_win_ms, detail.by_win, color="#16a34a", lw=1.25, label="Im(z) = by_ac·Hann")
+        ax_win.axhline(params.min_ac_field_ut, color="#ea580c", lw=1.0, ls=":", label=f"±{params.min_ac_field_ut:.1f} µT gate")
+        ax_win.axhline(-params.min_ac_field_ut, color="#ea580c", lw=1.0, ls=":")
+        if params.deadband_enabled:
+            ax_win.axhspan(-params.deadband_ut, params.deadband_ut, color="#ef4444", alpha=0.09)
+            ax_win.axhline(
+                params.deadband_ut,
+                color="#dc2626",
+                lw=0.9,
+                ls=":",
+                label=f"±{params.deadband_ut:.1f} µT deadband",
+            )
+            ax_win.axhline(-params.deadband_ut, color="#dc2626", lw=0.9, ls=":")
+        ax_win.axhline(0.0, color="#9ca3af", lw=0.6)
+
+        if w.gate_status == "FAIL_DEADBAND":
+            ac_edge, ac_face = _status_badge_style("FAIL_DEADBAND")
+            badge_msg = f"Deadband (±{params.deadband_ut:.1f} µT): max|AC| = {w.max_ac_ut:.2f} µT → IGNORED (0 RPM)"
+        else:
+            ac_edge, ac_face = _status_badge_style("PASS" if w.passed_ac_gate else "FAIL_AC")
+            ac_label = "PASS" if w.passed_ac_gate else "FAIL → 0 RPM"
+            badge_msg = f"Gate 1 (AC): max|AC| = {w.max_ac_ut:.2f} µT  (min {params.min_ac_field_ut:.1f} µT) → {ac_label}"
+        ax_win.text(
+            0.02,
+            0.95,
+            badge_msg,
+            transform=ax_win.transAxes,
+            va="top",
+            ha="left",
+            fontsize=8,
+            fontweight="bold",
+            color=ac_edge,
+            bbox=dict(boxstyle="round,pad=0.25", facecolor=ac_face, edgecolor=ac_edge, alpha=0.9),
+        )
+        ax_win.set_title(
+            "2–3. Window Mean Removal, AC Threshold & Hann Taper",
+            loc="left",
+            fontsize=9.5,
+            fontweight="bold",
+        )
+        ax_win.set_ylabel("AC Field (µT)", fontsize=8.5)
+        ax_win.set_xlabel("Time Relative to Window Center (ms)", fontsize=8.5)
+        ax_win.grid(True, alpha=0.28)
+        ax_win.legend(loc="lower right", fontsize=7.2, ncol=2, framealpha=0.85)
 
     # ------------------------------------------------------------------
-    # Panel 3 (1, 0): Step 4 — Zero-Padded Complex FFT Spectrum
+    # Panel 3 (1, 0): Zero-Padded FFT Magnitude Spectrum
     # ------------------------------------------------------------------
     sort_order = np.argsort(result.freq_arr)
     freq_sorted = result.freq_arr[sort_order]
-    mag_sorted = w.mags[sort_order]
+    mag_sorted = detail.mags[sort_order]
     valid_sorted = result.valid_mask[sort_order]
 
     nyquist = 0.5 * result.fs_hz
@@ -542,16 +923,33 @@ def render_pipeline_figure(
     else:
         xlim_hz = max(15.0, min(nyquist, abs(w.freq_interp_hz) * 1.8 + 5.0))
 
-    ax_fft.plot(freq_sorted, mag_sorted, color="#374151", lw=1.0, label="|FFT(z)|")
+    fft_label = "|FFT(sig)|" if is_paper else "|FFT(z)|"
+    ax_fft.plot(freq_sorted, mag_sorted, color="#374151", lw=1.0, label=fft_label)
     ax_fft.fill_between(freq_sorted, 0.0, mag_sorted, where=valid_sorted, color="#6366f1", alpha=0.14)
-    ax_fft.axvspan(
-        -params.min_spin_hz,
-        params.min_spin_hz,
-        color="#9ca3af",
-        alpha=0.28,
-        label=f"Masked |f| < {params.min_spin_hz:.2f} Hz",
-    )
+    if not is_paper:
+        ax_fft.axvspan(
+            -params.min_spin_hz,
+            params.min_spin_hz,
+            color="#9ca3af",
+            alpha=0.28,
+            label=f"Masked |f| < {params.min_spin_hz:.2f} Hz",
+        )
     ax_fft.axvline(0.0, color="#6b7280", lw=0.8, ls=":")
+    if result.lpf_applied and params.lowpass_cutoff_hz <= xlim_hz:
+        ax_fft.axvline(
+            params.lowpass_cutoff_hz,
+            color="#0d9488",
+            lw=1.1,
+            ls="-.",
+            label=f"LPF fc={params.lowpass_cutoff_hz:.1f} Hz",
+        )
+        if not result.is_one_sided:
+            ax_fft.axvline(-params.lowpass_cutoff_hz, color="#0d9488", lw=1.1, ls="-.")
+    peak_leg = (
+        f"argmax j={w.k_peak} ({w.freq_raw_hz:.3f} Hz)"
+        if is_paper
+        else f"argmax k_peak ({w.freq_raw_hz:+.2f} Hz)"
+    )
     ax_fft.scatter(
         [w.freq_raw_hz],
         [w.peak_mag],
@@ -559,49 +957,75 @@ def render_pipeline_figure(
         marker="*",
         s=110,
         zorder=5,
-        label=f"argmax k_peak ({w.freq_raw_hz:+.2f} Hz)",
+        label=peak_leg,
     )
-    ax_fft.set_xlim(-xlim_hz, xlim_hz)
+    xlim_lo = 0.0 if result.is_one_sided else -xlim_hz
+    ax_fft.set_xlim(xlim_lo, xlim_hz)
     ax_fft.set_ylim(bottom=0.0, top=max(float(np.max(mag_sorted)), 1.0) * 1.24)
-    ax_fft.set_title(
-        f"4. Complex FFT Magnitude (N={result.fft_size}, Δf={result.fs_hz / result.fft_size:.3f} Hz)",
-        loc="left",
-        fontsize=9.5,
-        fontweight="bold",
-    )
-    ax_fft.set_ylabel("|FFT(z)|", fontsize=8.5)
-    ax_fft.set_xlabel("Signed Frequency (Hz) — Sign = CCW (+) vs CW (−)", fontsize=8.5)
+    df_hz = result.fs_hz / result.fft_size
+    if is_paper:
+        ax_fft.set_title(
+            f"(P-4) Zero-Padded FFT Magnitude (N={result.fft_size:,}, Δf={df_hz:.4f} Hz)",
+            loc="left",
+            fontsize=9.5,
+            fontweight="bold",
+        )
+        ax_fft.set_xlabel(
+            "Frequency Vector (PE1) (Hz)" if result.is_one_sided else "Signed Frequency (Hz) — CCW (+) vs CW (−)",
+            fontsize=8.5,
+        )
+        fft_leg_loc = "upper right" if (result.is_one_sided and w.freq_raw_hz < 0.45 * xlim_hz) else (
+            "upper left" if w.freq_raw_hz >= 0.0 else "upper right"
+        )
+    else:
+        ax_fft.set_title(
+            f"4. Complex FFT Magnitude (N={result.fft_size}, Δf={df_hz:.3f} Hz)",
+            loc="left",
+            fontsize=9.5,
+            fontweight="bold",
+        )
+        ax_fft.set_xlabel("Signed Frequency (Hz) — Sign = CCW (+) vs CW (−)", fontsize=8.5)
+        fft_leg_loc = "upper left" if w.freq_raw_hz >= 0.0 else "upper right"
+    ax_fft.set_ylabel(fft_label, fontsize=8.5)
     ax_fft.grid(True, alpha=0.28)
-    ax_fft.legend(loc="upper left" if w.freq_raw_hz >= 0.0 else "upper right", fontsize=7.5, framealpha=0.85)
-    _add_rpm_top_axis(ax_fft)
+    ax_fft.legend(loc=fft_leg_loc, fontsize=7.5, framealpha=0.85)
+    _add_rpm_top_axis(ax_fft, is_one_sided=result.is_one_sided)
 
     # ------------------------------------------------------------------
-    # Panel 4 (1, 1): Steps 5–6 — Post-FFT Valid Peak Selection & SNR Gate
+    # Panel 4 (1, 1): Post-FFT Peak Selection & SNR Diagnostic / Gate
     # ------------------------------------------------------------------
     snr_xlim = xlim_hz if full_nyquist else max(10.0, min(nyquist, abs(w.freq_raw_hz) * 1.8 + 4.0))
-    zoom_mask = (np.abs(freq_sorted) <= snr_xlim) & valid_sorted
+    snr_lo = 0.0 if result.is_one_sided else -snr_xlim
+    zoom_mask = (freq_sorted >= snr_lo) & (freq_sorted <= snr_xlim) & valid_sorted
     zoom_freqs = freq_sorted[zoom_mask]
     zoom_mags = mag_sorted[zoom_mask]
 
     if len(zoom_freqs) > 0:
-        ax_snr.vlines(zoom_freqs, 0.0, zoom_mags, colors="#93c5fd", lw=1.0, alpha=0.7)
-        ax_snr.plot(zoom_freqs, zoom_mags, "o", color="#2563eb", ms=2.6, label="Valid FFT bins")
+        if len(zoom_freqs) <= 220:
+            ax_snr.vlines(zoom_freqs, 0.0, zoom_mags, colors="#93c5fd", lw=1.0, alpha=0.7)
+            ax_snr.plot(zoom_freqs, zoom_mags, "o", color="#2563eb", ms=2.6, label="FFT bins")
+        else:
+            ax_snr.plot(zoom_freqs, zoom_mags, color="#2563eb", lw=1.0, label=f"FFT bins ({len(zoom_freqs)} pts)")
+            ax_snr.fill_between(zoom_freqs, 0.0, zoom_mags, color="#93c5fd", alpha=0.25)
 
+    ax_snr.axhline(w.median_mag, color="#6b7280", lw=1.2, ls="--", label=f"Median mag = {w.median_mag:.1f}")
     snr_thresh = float(params.min_peak_snr) * w.median_mag
-    ax_snr.axhline(w.median_mag, color="#6b7280", lw=1.2, ls="--", label=f"Median valid mag = {w.median_mag:.1f}")
-    ax_snr.axhline(
-        snr_thresh,
-        color="#dc2626",
-        lw=1.3,
-        ls="--",
-        label=f"{params.min_peak_snr:.1f}× Median gate = {snr_thresh:.1f}",
-    )
+    if not is_paper:
+        ax_snr.axhline(
+            snr_thresh,
+            color="#dc2626",
+            lw=1.3,
+            ls="--",
+            label=f"{params.min_peak_snr:.1f}× Median gate = {snr_thresh:.1f}",
+        )
     ax_snr.scatter([w.freq_raw_hz], [w.peak_mag], color="#9333ea", s=70, zorder=6, label=f"Peak = {w.peak_mag:.1f}")
 
-    # Place SNR callout inward toward f=0 so it stays clear of outer edges and legend
-    snr_offset = (-85, -18) if w.freq_raw_hz >= 0.0 else (12, -18)
+    if result.is_one_sided:
+        snr_offset = (12, -18) if w.freq_raw_hz < 0.55 * snr_xlim else (-95, -18)
+    else:
+        snr_offset = (-90, -18) if w.freq_raw_hz >= 0.0 else (12, -18)
     ax_snr.annotate(
-        f"SNR = {w.snr:.2f}×\n({w.freq_raw_hz:+.2f} Hz)",
+        f"SNR = {w.snr:.2f}×\n({w.freq_raw_hz:+.3f} Hz)" if is_paper else f"SNR = {w.snr:.2f}×\n({w.freq_raw_hz:+.2f} Hz)",
         xy=(w.freq_raw_hz, w.peak_mag),
         xytext=snr_offset,
         textcoords="offset points",
@@ -611,16 +1035,44 @@ def render_pipeline_figure(
         bbox=dict(boxstyle="round,pad=0.2", facecolor="#f3e8ff", edgecolor="#9333ea", alpha=0.9),
     )
 
-    snr_status_key = "PASS" if (w.passed_ac_gate and w.passed_snr_gate) else (
-        "FAIL_SNR" if w.passed_ac_gate else "FAIL_AC"
-    )
-    snr_edge, snr_face = _status_badge_style(snr_status_key)
-    if not w.passed_ac_gate:
-        snr_msg = f"Gate 1 failed (AC); diagnostic SNR = {w.snr:.2f}×"
-    elif w.passed_snr_gate:
-        snr_msg = f"Gate 2 (SNR ≥ {params.min_peak_snr:.1f}): PASS ({w.snr:.2f}×)"
+    if is_paper:
+        snr_edge, snr_face = "#1d4ed8", "#eff6ff"
+        snr_msg = f"Paper (P-5): Unconstrained argmax (no SNR gate) | diag SNR = {w.snr:.2f}×"
+        ax_snr.set_ylim(bottom=0.0, top=max(w.peak_mag * 1.28, 1.0))
+        ax_snr.set_title(
+            "(P-5) Unconstrained Peak Selection argmax |FFT|",
+            loc="left",
+            fontsize=9.5,
+            fontweight="bold",
+        )
+        ax_snr.set_xlabel("Frequency (Hz)" if result.is_one_sided else "Signed Frequency (Hz)", fontsize=8.5)
+        snr_leg_loc = "upper right" if (not result.is_one_sided and w.freq_raw_hz < 0.0) or (
+            result.is_one_sided and w.freq_raw_hz < 0.5 * snr_xlim
+        ) else "upper left"
+        if snr_leg_loc == "upper left":
+            snr_leg_loc = "center right" if result.is_one_sided else "lower left"
     else:
-        snr_msg = f"Gate 2 (SNR ≥ {params.min_peak_snr:.1f}): FAIL ({w.snr:.2f}×) → 0 RPM"
+        snr_status_key = "PASS" if (w.gate_status == "PASS") else (
+            "FAIL_SNR" if w.passed_ac_gate and w.gate_status != "FAIL_DEADBAND" else w.gate_status
+        )
+        snr_edge, snr_face = _status_badge_style(snr_status_key)
+        if w.gate_status == "FAIL_DEADBAND":
+            snr_msg = f"Deadband blocked (< ±{params.deadband_ut:.1f} µT); diag SNR = {w.snr:.2f}×"
+        elif not w.passed_ac_gate:
+            snr_msg = f"Gate 1 failed (AC); diagnostic SNR = {w.snr:.2f}×"
+        elif w.passed_snr_gate:
+            snr_msg = f"Gate 2 (SNR ≥ {params.min_peak_snr:.1f}): PASS ({w.snr:.2f}×)"
+        else:
+            snr_msg = f"Gate 2 (SNR ≥ {params.min_peak_snr:.1f}): FAIL ({w.snr:.2f}×) → 0 RPM"
+        ax_snr.set_ylim(bottom=0.0, top=max(w.peak_mag * 1.28, snr_thresh * 1.30, 1.0))
+        ax_snr.set_title(
+            "5–6. Post-FFT Valid-Bin argmax & Peak-to-Median SNR Gate",
+            loc="left",
+            fontsize=9.5,
+            fontweight="bold",
+        )
+        ax_snr.set_xlabel("Valid Signed Frequency (Hz)", fontsize=8.5)
+        snr_leg_loc = "upper right" if w.freq_raw_hz < 0.0 else "lower left"
 
     ax_snr.text(
         0.02,
@@ -634,79 +1086,114 @@ def render_pipeline_figure(
         color=snr_edge,
         bbox=dict(boxstyle="round,pad=0.25", facecolor=snr_face, edgecolor=snr_edge, alpha=0.92),
     )
-    ax_snr.set_xlim(-snr_xlim, snr_xlim)
-    ax_snr.set_ylim(bottom=0.0, top=max(w.peak_mag * 1.28, snr_thresh * 1.30, 1.0))
-    ax_snr.set_title(
-        "5–6. Post-FFT Valid-Bin argmax & Peak-to-Median SNR Gate",
-        loc="left",
-        fontsize=9.5,
-        fontweight="bold",
-    )
-    ax_snr.set_ylabel("|FFT(z)|", fontsize=8.5)
-    ax_snr.set_xlabel("Valid Signed Frequency (Hz)", fontsize=8.5)
+    ax_snr.set_xlim(snr_lo, snr_xlim)
+    ax_snr.set_ylabel(fft_label, fontsize=8.5)
     ax_snr.grid(True, alpha=0.28)
-    ax_snr.legend(loc="upper right" if w.freq_raw_hz < 0.0 else "lower left", fontsize=7.3, framealpha=0.88)
-    _add_rpm_top_axis(ax_snr)
+    ax_snr.legend(loc=snr_leg_loc, fontsize=7.3, framealpha=0.88)
+    _add_rpm_top_axis(ax_snr, is_one_sided=result.is_one_sided)
 
     # ------------------------------------------------------------------
-    # Panel 5 (2, 0): Step 7 — Post-FFT Parabolic Sub-Bin Interpolation
+    # Panel 5 (2, 0): Post-FFT Bin Zoom (App Parabolic vs Paper Discrete PE2)
     # ------------------------------------------------------------------
-    df_hz = result.fs_hz / result.fft_size
-    offsets = np.arange(-5, 6)
-    neigh_idx = (w.k_peak + offsets) % result.fft_size
-    neigh_freqs = (w.signed_k_raw + offsets) * df_hz
-    neigh_mags = w.mags[neigh_idx]
+    if is_paper:
+        half_span = 12 if result.fft_size >= 4096 else 5
+        if result.is_one_sided:
+            lo = max(0, w.k_peak - half_span)
+            hi = min(len(detail.mags) - 1, w.k_peak + half_span)
+            neigh_idx = np.arange(lo, hi + 1)
+            neigh_freqs = result.freq_arr[neigh_idx]
+        else:
+            offsets = np.arange(-half_span, half_span + 1)
+            neigh_idx = (w.k_peak + offsets) % result.fft_size
+            neigh_freqs = (w.signed_k_raw + offsets) * df_hz
+        neigh_mags = detail.mags[neigh_idx]
 
-    ax_para.vlines(neigh_freqs, 0.0, neigh_mags, colors="#cbd5e1", lw=1.5)
-    ax_para.plot(neigh_freqs, neigh_mags, "o", color="#475569", ms=5, label="Neighbor FFT bins")
+        ax_para.vlines(neigh_freqs, 0.0, neigh_mags, colors="#cbd5e1", lw=1.4)
+        ax_para.plot(neigh_freqs, neigh_mags, "o", color="#475569", ms=4.5, label="Neighbor FFT bins")
+        ax_para.axvline(w.freq_raw_hz, color="#9333ea", lw=1.8, label=f"Selected bin j={w.k_peak}")
+        ax_para.scatter([w.freq_raw_hz], [w.peak_mag], color="#9333ea", marker="D", s=60, zorder=6)
 
-    triple_freqs = (w.signed_k_raw + np.array([-1.0, 0.0, 1.0])) * df_hz
-    triple_mags = np.array([w.alpha, w.beta, w.gamma])
-    ax_para.plot(triple_freqs, triple_mags, "o", color="#ea580c", ms=7.5, zorder=5, label="α, β, γ stencil")
+        p5_line2 = (
+            f"Candidate: {w.raw_rpm_candidate:.1f} RPM → 0.0 RPM (FAIL_DEADBAND: {w.max_ac_ut:.2f} < {params.deadband_ut:.1f} µT)"
+            if w.gate_status == "FAIL_DEADBAND"
+            else f"(PE2) r = Freq(j)×360 = {w.final_dps:+.1f} °/s  ({w.final_rpm:.1f} RPM)  [No parabolic fit]"
+        )
+        ax_para.text(
+            0.02,
+            0.95,
+            f"j = {w.k_peak} | Freq(j) = {w.freq_raw_hz:+.4f} Hz | Δf = {df_hz:.4f} Hz ({df_hz * 60:.2f} RPM/bin)\n{p5_line2}",
+            transform=ax_para.transAxes,
+            va="top",
+            ha="left",
+            fontsize=7.6,
+            fontweight="bold",
+            color="#1e293b",
+            bbox=dict(boxstyle="round,pad=0.25", facecolor="#f8fafc", edgecolor="#94a3b8", alpha=0.92),
+        )
+        ax_para.set_ylim(bottom=0.0, top=max(float(np.max(neigh_mags)), 1.0) * 1.34)
+        ax_para.set_title(
+            "(P-6) Discrete Peak Bin & (PE2) r = Freq(j) × 360",
+            loc="left",
+            fontsize=9.5,
+            fontweight="bold",
+        )
+    else:
+        offsets = np.arange(-5, 6)
+        neigh_idx = (w.k_peak + offsets) % result.fft_size
+        neigh_freqs = (w.signed_k_raw + offsets) * df_hz
+        neigh_mags = detail.mags[neigh_idx]
 
-    u_grid = np.linspace(-1.15, 1.15, 120)
-    a_quad = 0.5 * (w.alpha - 2.0 * w.beta + w.gamma)
-    b_quad = 0.5 * (w.gamma - w.alpha)
-    p_grid = w.beta + b_quad * u_grid + a_quad * (u_grid**2)
-    f_para_grid = (w.signed_k_raw + u_grid) * df_hz
-    p_peak = w.beta + b_quad * w.delta + a_quad * (w.delta**2)
+        ax_para.vlines(neigh_freqs, 0.0, neigh_mags, colors="#cbd5e1", lw=1.5)
+        ax_para.plot(neigh_freqs, neigh_mags, "o", color="#475569", ms=5, label="Neighbor FFT bins")
 
-    ax_para.plot(f_para_grid, p_grid, color="#9333ea", lw=2.0, label="Fitted parabola")
-    ax_para.axvline(w.freq_raw_hz, color="#6b7280", lw=1.1, ls="--", label=f"Discrete bin = {w.freq_raw_hz:+.3f} Hz")
-    ax_para.axvline(w.freq_interp_hz, color="#9333ea", lw=1.8, label=f"Interp peak = {w.freq_interp_hz:+.3f} Hz")
-    ax_para.scatter([w.freq_interp_hz], [p_peak], color="#9333ea", marker="D", s=55, zorder=6)
+        triple_freqs = (w.signed_k_raw + np.array([-1.0, 0.0, 1.0])) * df_hz
+        triple_mags = np.array([w.alpha, w.beta, w.gamma])
+        ax_para.plot(triple_freqs, triple_mags, "o", color="#ea580c", ms=7.5, zorder=5, label="α, β, γ stencil")
 
-    cand_note = (
-        f"Final: {w.final_rpm:.1f} RPM"
-        if w.gate_status == "PASS"
-        else f"Candidate: {w.raw_rpm_candidate:.1f} RPM → 0.0 ({w.gate_status})"
-    )
-    ax_para.text(
-        0.02,
-        0.95,
-        f"k_peak = {w.k_peak} | δ = {w.delta:+.3f} bin | Δf = {df_hz:.3f} Hz ({df_hz * 60:.1f} RPM/bin)\n{cand_note}",
-        transform=ax_para.transAxes,
-        va="top",
-        ha="left",
-        fontsize=7.9,
-        fontweight="bold",
-        color="#1e293b",
-        bbox=dict(boxstyle="round,pad=0.25", facecolor="#f8fafc", edgecolor="#94a3b8", alpha=0.92),
-    )
-    ax_para.set_ylim(bottom=0.0, top=max(float(np.max(neigh_mags)), float(np.max(p_grid)), 1.0) * 1.34)
-    ax_para.set_title(
-        "7. Post-FFT Parabolic Sub-Bin Peak Interpolation",
-        loc="left",
-        fontsize=9.5,
-        fontweight="bold",
-    )
-    ax_para.set_ylabel("|FFT(z)|", fontsize=8.5)
+        u_grid = np.linspace(-1.15, 1.15, 120)
+        a_quad = 0.5 * (w.alpha - 2.0 * w.beta + w.gamma)
+        b_quad = 0.5 * (w.gamma - w.alpha)
+        p_grid = w.beta + b_quad * u_grid + a_quad * (u_grid**2)
+        f_para_grid = (w.signed_k_raw + u_grid) * df_hz
+        p_peak = w.beta + b_quad * w.delta + a_quad * (w.delta**2)
+
+        ax_para.plot(f_para_grid, p_grid, color="#9333ea", lw=2.0, label="Fitted parabola")
+        ax_para.axvline(w.freq_raw_hz, color="#6b7280", lw=1.1, ls="--", label=f"Discrete bin = {w.freq_raw_hz:+.3f} Hz")
+        ax_para.axvline(w.freq_interp_hz, color="#9333ea", lw=1.8, label=f"Interp peak = {w.freq_interp_hz:+.3f} Hz")
+        ax_para.scatter([w.freq_interp_hz], [p_peak], color="#9333ea", marker="D", s=55, zorder=6)
+
+        cand_note = (
+            f"Final: {w.final_rpm:.1f} RPM"
+            if w.gate_status == "PASS"
+            else f"Candidate: {w.raw_rpm_candidate:.1f} RPM → 0.0 ({w.gate_status})"
+        )
+        ax_para.text(
+            0.02,
+            0.95,
+            f"k_peak = {w.k_peak} | δ = {w.delta:+.3f} bin | Δf = {df_hz:.3f} Hz ({df_hz * 60:.1f} RPM/bin)\n{cand_note}",
+            transform=ax_para.transAxes,
+            va="top",
+            ha="left",
+            fontsize=7.9,
+            fontweight="bold",
+            color="#1e293b",
+            bbox=dict(boxstyle="round,pad=0.25", facecolor="#f8fafc", edgecolor="#94a3b8", alpha=0.92),
+        )
+        ax_para.set_ylim(bottom=0.0, top=max(float(np.max(neigh_mags)), float(np.max(p_grid)), 1.0) * 1.34)
+        ax_para.set_title(
+            "7. Post-FFT Parabolic Sub-Bin Peak Interpolation",
+            loc="left",
+            fontsize=9.5,
+            fontweight="bold",
+        )
+
+    ax_para.set_ylabel(fft_label, fontsize=8.5)
     ax_para.set_xlabel("Frequency Around Peak (Hz)", fontsize=8.5)
     ax_para.grid(True, alpha=0.28)
     ax_para.legend(loc="lower right", fontsize=7.2, framealpha=0.85)
 
     # ------------------------------------------------------------------
-    # Panel 6 (2, 1): Step 8 — Window Centers & Final Interpolated RPM
+    # Panel 6 (2, 1): Window Centers & Final Interpolated RPM
     # ------------------------------------------------------------------
     if show_gyro and result.gyro_rpm is not None:
         ax_out.plot(
@@ -731,27 +1218,42 @@ def render_pipeline_figure(
     statuses = np.array([win.gate_status for win in result.windows])
 
     pass_m = statuses == "PASS"
+    db_m = statuses == "FAIL_DEADBAND"
     ac_m = statuses == "FAIL_AC"
     snr_m = statuses == "FAIL_SNR"
 
     if np.any(pass_m):
-        ax_out.scatter(t_centers[pass_m], r_centers[pass_m], color="#16a34a", s=24, zorder=4, label="Window PASS")
+        ax_out.scatter(
+            t_centers[pass_m],
+            r_centers[pass_m],
+            color="#16a34a",
+            s=24,
+            zorder=4,
+            label="Window output (P-7)" if is_paper else "Window PASS",
+        )
+    if np.any(db_m):
+        ax_out.scatter(t_centers[db_m], r_centers[db_m], color="#dc2626", marker="x", s=26, zorder=4, label="Ignored (deadband)")
     if np.any(ac_m):
-        ax_out.scatter(t_centers[ac_m], r_centers[ac_m], color="#dc2626", marker="x", s=26, zorder=4, label="Fail AC gate")
+        ax_out.scatter(t_centers[ac_m], r_centers[ac_m], color="#ea580c", marker="x", s=26, zorder=4, label="Fail AC gate")
     if np.any(snr_m):
         ax_out.scatter(t_centers[snr_m], r_centers[snr_m], color="#d97706", marker="x", s=26, zorder=4, label="Fail SNR gate")
 
     ax_out.axvline(w.t_center, color="#111827", lw=1.2, ls="--")
     ax_out.scatter([w.t_center], [w.final_rpm], facecolors="none", edgecolors="#111827", s=110, lw=2.0, zorder=6)
 
+    p6_title = (
+        f"(P-7) Moving-Window Outputs & Timeline (Peak Mag = {float(np.max(result.interp_rpm)):.1f} RPM)"
+        if is_paper
+        else f"8. Window Outputs & Linear Interpolation (Peak Mag = {float(np.max(result.interp_rpm)):.1f} RPM)"
+    )
     ax_out.set_title(
-        f"8. Window Outputs & Linear Interpolation (Peak Mag = {float(np.max(result.interp_rpm)):.1f} RPM)",
+        p6_title,
         loc="left",
         fontsize=9.5,
         fontweight="bold",
     )
     ax_out.set_ylabel("Spin Rate (RPM)", fontsize=8.5)
-    ax_out.set_xlabel("Time (s)  [Click panels 1 or 8 to select window]", fontsize=8.5)
+    ax_out.set_xlabel("Time (s)  [Click panels 1 or 6 to select window]", fontsize=8.5)
     ax_out.set_ylim(bottom=-5.0)
     ax_out.grid(True, alpha=0.28)
     ax_out.legend(loc="upper right", fontsize=7.2, ncol=2, framealpha=0.85)
@@ -941,10 +1443,13 @@ class MagRpmStepViewerApp:
         ).grid(row=1, column=0, columnspan=2, sticky="ew")
 
     def _build_param_panel(self, parent: ttk.Frame, row: int) -> None:
-        box = ttk.LabelFrame(parent, text="FFT & Gate Parameters (app.py defaults)", padding=(8, 6))
+        box = ttk.LabelFrame(parent, text="Method, FFT & Gate Parameters", padding=(8, 6))
         box.grid(row=row, column=0, sticky="ew", pady=(0, 6))
         box.columnconfigure(1, weight=1)
 
+        self.method_var = tk.StringVar(value=METHOD_APP)
+        self.paper_axis_var = tk.StringVar(value=PAPER_AXIS_LABELS[self.params.paper_axis])
+        self.paper_mean_var = tk.BooleanVar(value=self.params.paper_remove_mean)
         self.win_n_var = tk.StringVar(value=str(self.params.window_size))
         self.preset_var = tk.StringVar(value="512 total (fast default)")
         self.pad_k_var = tk.StringVar(value=str(self.params.zero_pad_k))
@@ -953,42 +1458,93 @@ class MagRpmStepViewerApp:
         self.min_ac_var = tk.StringVar(value=str(self.params.min_ac_field_ut))
         self.min_snr_var = tk.StringVar(value=str(self.params.min_peak_snr))
         self.min_hz_var = tk.StringVar(value=str(self.params.min_spin_hz))
+        self.lpf_enabled_var = tk.BooleanVar(value=self.params.lowpass_enabled)
+        self.lpf_cutoff_var = tk.StringVar(value=str(self.params.lowpass_cutoff_hz))
+        self.deadband_enabled_var = tk.BooleanVar(value=self.params.deadband_enabled)
+        self.deadband_ut_var = tk.StringVar(value=str(self.params.deadband_ut))
+
+        self.method_combo = ttk.Combobox(
+            box,
+            textvariable=self.method_var,
+            values=METHOD_OPTIONS,
+            state="readonly",
+            width=22,
+        )
+        self.paper_axis_combo = ttk.Combobox(
+            box,
+            textvariable=self.paper_axis_var,
+            values=PAPER_AXIS_OPTIONS,
+            state="readonly",
+            width=22,
+        )
+        self.preset_combo = ttk.Combobox(
+            box,
+            textvariable=self.preset_var,
+            values=list(FFT_PRESETS.keys()),
+            state="readonly",
+            width=22,
+        )
+        self.pad_k_entry = ttk.Entry(box, textvariable=self.pad_k_var, width=12)
+        self.min_ac_entry = ttk.Entry(box, textvariable=self.min_ac_var, width=12)
+        self.min_snr_entry = ttk.Entry(box, textvariable=self.min_snr_var, width=12)
+        self.min_hz_entry = ttk.Entry(box, textvariable=self.min_hz_var, width=12)
+        self.lpf_cutoff_entry = ttk.Entry(box, textvariable=self.lpf_cutoff_var, width=12)
+        self.deadband_entry = ttk.Entry(box, textvariable=self.deadband_ut_var, width=12)
 
         fields: list[tuple[str, tk.Widget]] = [
+            ("Method:", self.method_combo),
+            ("Paper axis:", self.paper_axis_combo),
             ("Window n (samples):", ttk.Entry(box, textvariable=self.win_n_var, width=12)),
-            (
-                "FFT preset:",
-                ttk.Combobox(
-                    box,
-                    textvariable=self.preset_var,
-                    values=list(FFT_PRESETS.keys()),
-                    state="readonly",
-                    width=20,
-                ),
-            ),
-            ("Zero-pad k:", ttk.Entry(box, textvariable=self.pad_k_var, width=12)),
+            ("FFT preset:", self.preset_combo),
+            ("Zero-pad k:", self.pad_k_entry),
             ("Step size:", ttk.Entry(box, textvariable=self.step_var, width=12)),
             ("Sampling Hz (0=Auto):", ttk.Entry(box, textvariable=self.fs_var, width=12)),
-            ("Min AC field (µT):", ttk.Entry(box, textvariable=self.min_ac_var, width=12)),
-            ("Min peak SNR:", ttk.Entry(box, textvariable=self.min_snr_var, width=12)),
-            ("Min spin (Hz):", ttk.Entry(box, textvariable=self.min_hz_var, width=12)),
+            ("Min AC field (µT):", self.min_ac_entry),
+            ("Min peak SNR:", self.min_snr_entry),
+            ("Min spin (Hz):", self.min_hz_entry),
+            ("LPF cutoff (Hz):", self.lpf_cutoff_entry),
+            ("Deadband (±µT):", self.deadband_entry),
         ]
 
         for r_idx, (label, widget) in enumerate(fields):
             ttk.Label(box, text=label, font=("Segoe UI", 9)).grid(row=r_idx, column=0, sticky="w", pady=1)
             widget.grid(row=r_idx, column=1, sticky="ew", pady=1, padx=(6, 0))
-            if isinstance(widget, ttk.Combobox):
-                widget.bind("<<ComboboxSelected>>", self._on_preset_changed)
-                self.preset_combo = widget
-            elif isinstance(widget, ttk.Entry):
+            if isinstance(widget, ttk.Entry):
                 widget.bind("<Return>", lambda _e: self._apply_params())
-                if label == "Zero-pad k:":
-                    self.pad_k_entry = widget
+
+        self.method_combo.bind("<<ComboboxSelected>>", self._on_method_changed)
+        self.paper_axis_combo.bind("<<ComboboxSelected>>", lambda _e: self._apply_params())
+        self.preset_combo.bind("<<ComboboxSelected>>", self._on_preset_changed)
+
+        self.lpf_enabled_chk = ttk.Checkbutton(
+            box,
+            text="Enable Equiripple LPF (pre-window)",
+            variable=self.lpf_enabled_var,
+            command=self._apply_params,
+        )
+        self.lpf_enabled_chk.grid(row=len(fields), column=0, columnspan=2, sticky="w", pady=(3, 0))
+
+        self.deadband_chk = ttk.Checkbutton(
+            box,
+            text="Enable Deadband (ignore < ±µT)",
+            variable=self.deadband_enabled_var,
+            command=self._apply_params,
+        )
+        self.deadband_chk.grid(row=len(fields) + 1, column=0, columnspan=2, sticky="w", pady=(2, 0))
+
+        self.paper_mean_chk = ttk.Checkbutton(
+            box,
+            text="Paper: Subtract window mean (DC)",
+            variable=self.paper_mean_var,
+            command=self._apply_params,
+        )
+        self.paper_mean_chk.grid(row=len(fields) + 2, column=0, columnspan=2, sticky="w", pady=(2, 0))
 
         self._on_preset_changed()
+        self._sync_method_widget_states()
 
         btn_row = ttk.Frame(box)
-        btn_row.grid(row=len(fields), column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        btn_row.grid(row=len(fields) + 3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         btn_row.columnconfigure(0, weight=1)
         btn_row.columnconfigure(1, weight=1)
         ttk.Button(btn_row, text="Apply Params", command=self._apply_params).grid(
@@ -1045,6 +1601,27 @@ class MagRpmStepViewerApp:
         self.next_window()
         return "break"
 
+    def _sync_method_widget_states(self) -> None:
+        is_paper = self.method_var.get() == METHOD_PAPER
+        self.paper_axis_combo.configure(state="readonly" if is_paper else "disabled")
+        self.paper_mean_chk.configure(state="normal" if is_paper else "disabled")
+        app_state = "disabled" if is_paper else "normal"
+        self.min_ac_entry.configure(state=app_state)
+        self.min_snr_entry.configure(state=app_state)
+        self.min_hz_entry.configure(state=app_state)
+
+    def _on_method_changed(self, _event: tk.Event | None = None) -> None:
+        is_paper = self.method_var.get() == METHOD_PAPER
+        if is_paper:
+            self.preset_var.set("16384 = 2^14 (paper rec.)")
+        else:
+            self.preset_var.set("512 total (fast default)")
+        self.lpf_enabled_var.set(is_paper)
+        self.deadband_enabled_var.set(is_paper)
+        self._on_preset_changed()
+        self._sync_method_widget_states()
+        self._apply_params()
+
     def _on_preset_changed(self, _event: tk.Event | None = None) -> None:
         total = FFT_PRESETS.get(self.preset_var.get())
         if total is None:
@@ -1072,9 +1649,17 @@ class MagRpmStepViewerApp:
             min_ac = max(0.0, float(self.min_ac_var.get()))
             min_snr = max(1.0, float(self.min_snr_var.get()))
             min_hz = max(0.0, float(self.min_hz_var.get()))
+            lpf_cutoff = max(0.1, float(self.lpf_cutoff_var.get()))
+            deadband_ut = max(0.0, float(self.deadband_ut_var.get()))
         except ValueError:
             self.stats_var.set("Invalid numeric parameter; keeping previous settings.")
             return
+
+        method = "paper" if self.method_var.get() == METHOD_PAPER else "app"
+        paper_axis = PAPER_AXIS_FROM_LABEL.get(self.paper_axis_var.get(), "mx_ut")
+        paper_remove_mean = bool(self.paper_mean_var.get())
+        lpf_enabled = bool(self.lpf_enabled_var.get())
+        deadband_enabled = bool(self.deadband_enabled_var.get())
 
         self.params = MagRpmParams(
             window_size=win_n,
@@ -1084,23 +1669,57 @@ class MagRpmStepViewerApp:
             min_spin_hz=min_hz,
             min_ac_field_ut=min_ac,
             min_peak_snr=min_snr,
+            method=method,
+            paper_axis=paper_axis,
+            paper_remove_mean=paper_remove_mean,
+            lowpass_enabled=lpf_enabled,
+            lowpass_cutoff_hz=lpf_cutoff,
+            deadband_enabled=deadband_enabled,
+            deadband_ut=deadband_ut,
         )
         self.win_n_var.set(str(win_n))
         self.pad_k_var.set(str(pad_k))
         self.step_var.set(str(step_size))
+        self.lpf_cutoff_var.set(str(lpf_cutoff))
+        self.deadband_ut_var.set(str(deadband_ut))
+        self._sync_method_widget_states()
         self._recompute_current_csv(keep_time=True)
 
     def _reset_params(self) -> None:
-        self.params = MagRpmParams()
+        is_paper = self.method_var.get() == METHOD_PAPER
+        if is_paper:
+            self.params = MagRpmParams(
+                window_size=128,
+                zero_pad_k=16384 - 128,
+                step_size=16,
+                sampling_hz=None,
+                method="paper",
+                paper_axis="mx_ut",
+                paper_remove_mean=True,
+                lowpass_enabled=True,
+                lowpass_cutoff_hz=60.0,
+                deadband_enabled=True,
+                deadband_ut=1.0,
+            )
+            self.preset_var.set("16384 = 2^14 (paper rec.)")
+            self.paper_axis_var.set(PAPER_AXIS_LABELS["mx_ut"])
+            self.paper_mean_var.set(True)
+        else:
+            self.params = MagRpmParams()
+            self.preset_var.set("512 total (fast default)")
         self.win_n_var.set(str(self.params.window_size))
-        self.preset_var.set("512 total (fast default)")
         self.pad_k_var.set(str(self.params.zero_pad_k))
         self.step_var.set(str(self.params.step_size))
         self.fs_var.set("0")
         self.min_ac_var.set(str(self.params.min_ac_field_ut))
         self.min_snr_var.set(str(self.params.min_peak_snr))
         self.min_hz_var.set(str(self.params.min_spin_hz))
+        self.lpf_enabled_var.set(self.params.lowpass_enabled)
+        self.lpf_cutoff_var.set(str(self.params.lowpass_cutoff_hz))
+        self.deadband_enabled_var.set(self.params.deadband_enabled)
+        self.deadband_ut_var.set(str(self.params.deadband_ut))
         self._on_preset_changed()
+        self._sync_method_widget_states()
         self._recompute_current_csv(keep_time=True)
 
     def _browse_root_folder(self) -> None:
@@ -1325,6 +1944,11 @@ class MagRpmStepViewerApp:
 
         res = self._current_result
         entry = self._current_entry
+        method_tag = (
+            f"Paper ({PAPER_AXIS_LABELS.get(self.params.paper_axis, self.params.paper_axis)})"
+            if res.method == "paper"
+            else "App CFFT"
+        )
         if res.windows:
             w = res.windows[self.current_win_index]
             self.win_info_var.set(
@@ -1333,18 +1957,31 @@ class MagRpmStepViewerApp:
             )
             dur = float(res.t_s[-1] - res.t_s[0]) if len(res.t_s) > 1 else 0.0
             df_hz = res.fs_hz / res.fft_size
+            lpf_status = ""
+            if self.params.lowpass_enabled:
+                lpf_status = (
+                    f"   |   Equiripple LPF: {self.params.lowpass_cutoff_hz:.1f} Hz"
+                    if res.lpf_applied
+                    else "   |   LPF: skipped (≥Nyq)"
+                )
+            db_status = (
+                f"   |   Deadband: ±{self.params.deadband_ut:.1f} µT"
+                if self.params.deadband_enabled
+                else ""
+            )
             self.stats_var.set(
-                f"{entry.rel_path}   |   Samples: {len(res.t_s):,}   |   Duration: {dur:.2f} s   |   "
-                f"fs: {res.fs_hz:.1f} Hz   |   FFT: n={res.win_len}, N={res.fft_size} "
-                f"(Δf={df_hz:.3f} Hz = {df_hz * 60:.1f} RPM/bin)   |   "
+                f"{entry.rel_path} [{method_tag}]   |   Samples: {len(res.t_s):,}   |   Duration: {dur:.2f} s   |   "
+                f"fs: {res.fs_hz:.1f} Hz   |   FFT: n={res.win_len}, N={res.fft_size:,} "
+                f"(Δf={df_hz:.4f} Hz = {df_hz * 60:.2f} RPM/bin)   |   "
                 f"Peak Mag RPM: {float(np.max(res.interp_rpm)):.1f}   |   "
-                f"Win: f_raw={w.freq_raw_hz:+.2f} Hz → f_interp={w.freq_interp_hz:+.3f} Hz ({w.final_rpm:.1f} RPM)"
+                f"Win: f_raw={w.freq_raw_hz:+.3f} Hz → f_out={w.freq_interp_hz:+.3f} Hz ({w.final_rpm:.1f} RPM)"
+                f"{lpf_status}{db_status}"
             )
         else:
             self.win_info_var.set("Window 0 / 0")
             self.stats_var.set(f"{entry.rel_path}: insufficient samples for FFT windowing.")
 
-        title = f"{entry.rel_path} — Magnetometer CFFT → RPM Step Breakdown"
+        title = f"{entry.rel_path} — {method_tag} → RPM Step Breakdown"
         self._clickable_axes = render_pipeline_figure(
             self.fig,
             res,
