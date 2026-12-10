@@ -1,10 +1,11 @@
 """Plot calibrated magnetometer data (mx_ut, my_ut, mz_ut) from a smart frisbee flight CSV."""
 import sys
+from pathlib import Path
 import pandas as pd
 import matplotlib.pyplot as plt
 
 DEFAULT_CSV = (
-    "/home/Ayman/OneDrive/Year 3/Third Year Project/Workspace/Data Collection/7Dec/Indoor_Backhand/smart_frisbee_raw_flight_03_20261207_2throws.csv"
+    r"C:\Users\ayman\Documents\UCL\Third Year\Third Year Project\Smart-Frisbee\Data Collection\8Dec\Rotating_Rig\smart_frisbee_raw_flight_10_20261208_142231.csv"
 )
 
 
@@ -25,7 +26,7 @@ def main(path=DEFAULT_CSV):
     axes[3].legend(loc="upper right", ncol=3)
     axes[3].grid(alpha=0.3)
 
-    fig.suptitle("Calibrated Magnetometer Data\n" + path.split("/")[-1])
+    fig.suptitle("Calibrated Magnetometer Data\n" + Path(path).name)
     fig.tight_layout()
     plt.show()
 
