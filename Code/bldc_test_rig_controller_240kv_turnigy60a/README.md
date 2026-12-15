@@ -125,3 +125,11 @@ python bldc_serial_logger.py --port COM3 --output rig_run_01.csv --telemetry-onl
 
 Because the Frisbee sensor CSVs exported by the Android app include a recording start timestamp in their filename (`smart_frisbee_raw_flight_XX_YYYYMMDD_HHMMSS.csv`) and relative `timestamp_ms` offsets, `pc_timestamp_iso` / `pc_epoch_ms` provides a wall-clock timeline to align the BLDC RPM steps and steady-state RPM against Frisbee test runs.
 
+### Syncing with QT Py ESP32 Frisbee CSVs
+
+Use [`Analysis/sync_bldc_frisbee.py`](../../Analysis/sync_bldc_frisbee.py) from the repo root to automatically align the BLDC log with a Frisbee flight CSV (via cross-correlation, spin-up detection, or manual offset) and export a merged CSV and optional comparison plot:
+
+```bash
+python Analysis/sync_bldc_frisbee.py bldc_rpm_log_20261215_120844.csv "Data Collection/8Dec/Rotating_Rig/smart_frisbee_raw_flight_01_20261208_141037.csv" --plot-out sync_check.png
+```
+
