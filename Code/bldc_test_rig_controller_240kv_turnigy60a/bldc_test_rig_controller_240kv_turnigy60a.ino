@@ -37,7 +37,7 @@ const uint8_t LCD_DATA_PINS[8] = {39, 40, 41, 42, 45, 46, 47, 48};
 // 2. BDUAV 2204 240KV BLDC & TURNIGY PLUSH-60A ESC PWM CONFIGURATION
 // =============================================================================
 const float MOTOR_KV                = 240.0f;  // BDUAV 2204 240KV rating (RPM per Volt)
-float supplyVoltage                 = 12.0f;   // 3S LiPo / 12V bench PSU (Turnigy 60A requires 2S-6S LiPo)
+float supplyVoltage                 = 7.4f;   // 3S LiPo / 12V bench PSU (Turnigy 60A requires 2S-6S LiPo)
 
 // Standard 50 Hz Hobby ESC Servo PWM (1000 us = 0% / Stop, 2000 us = 100% Full Throttle)
 const uint32_t ESC_PWM_FREQ_HZ      = 50;      // 50 Hz (20,000 us period)

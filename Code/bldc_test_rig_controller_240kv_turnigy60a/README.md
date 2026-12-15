@@ -82,3 +82,54 @@ Per Page 3 of the Turnigy manual (*Throttle Range Setting*), calibrate the ESC e
 | **`v<volts>`** | `v12.0` | Set supply voltage for KV feedforward & max-RPM clamping (`0.1–26.0 V`, default `12.0 V`) |
 | **`s`** or **`0`** | `s` | **EMERGENCY STOP** — immediately cuts PWM to `1000 µs` |
 | **`h`** or **`?`** | `h` | Print the interactive help menu |
+
+---
+
+## 6. PC Serial Logger (CSV Recording)
+
+[`bldc_serial_logger.py`](./bldc_serial_logger.py) lets you record timestamped BLDC RPM telemetry to a CSV file while still sending interactive motor commands (`500`, `1000`, `s`, `c`, etc.) from the same terminal (close the Arduino Serial Monitor first so the COM port is free).
+
+### Prerequisites
+
+```bash
+pip install pyserial
+```
+
+### Usage
+
+```bash
+# Auto-detect the LilyGO ESP32-S3 port and log to bldc_rpm_log_YYYYMMDD_HHMMSS.csv
+python bldc_serial_logger.py
+
+# List available serial ports
+python bldc_serial_logger.py --list-ports
+
+# Specify port, output file, only log 4 Hz telemetry, and stop motor on exit
+python bldc_serial_logger.py --port COM3 --output rig_run_01.csv --telemetry-only --stop-on-exit
+```
+
+- **Interactive control:** Type any firmware command (`500`, `1000`, `c`, `s`, `h`, etc.) directly in the logger terminal and press **Enter**. Every command sent is recorded as a `command` row in the CSV timeline. Type `quit`/`exit` or press `Ctrl+C` to stop logging.
+- **Pulse display:** By default (`--quiet-pulses`), per-revolution `[IR HIGH]` lines are still logged to CSV (unless `--telemetry-only` is passed) without flooding the terminal. Pass `--no-quiet-pulses` to print them live.
+
+### CSV Output Columns
+
+| Column | Description |
+| :--- | :--- |
+| `pc_timestamp_iso` | Local PC wall-clock timestamp (ISO-8601 with milliseconds) |
+| `pc_epoch_ms` | PC Unix epoch timestamp in milliseconds |
+| `elapsed_ms` | Milliseconds elapsed since the logger started (`perf_counter`) |
+| `event_type` | `telemetry` (4 Hz summary), `ir_pulse` (per-revolution IR trigger), or `command` (sent TX command) |
+| `measured_rpm`, `target_rpm`, `esc_pwm_us`, `pid_integral_us`, `pulse_count` | Parsed from the 4 Hz `Measured RPM` telemetry lines (`pulse_count` is also populated for `ir_pulse`) |
+| `instant_rpm` | Parsed from `[IR HIGH]` lines (`ir_pulse` rows only) |
+| `note` | Command text sent for `command` rows |
+
+Because the Frisbee sensor CSVs exported by the Android app include a recording start timestamp in their filename (`smart_frisbee_raw_flight_XX_YYYYMMDD_HHMMSS.csv`) and relative `timestamp_ms` offsets, `pc_timestamp_iso` / `pc_epoch_ms` provides a wall-clock timeline to align the BLDC RPM steps and steady-state RPM against Frisbee test runs.
+
+### Syncing with QT Py ESP32 Frisbee CSVs
+
+Use [`Analysis/sync_bldc_frisbee.py`](../../Analysis/sync_bldc_frisbee.py) from the repo root to automatically align the BLDC log with a Frisbee flight CSV (via cross-correlation, spin-up detection, or manual offset) and export a merged CSV and optional comparison plot:
+
+```bash
+python Analysis/sync_bldc_frisbee.py bldc_rpm_log_20261215_120844.csv "Data Collection/8Dec/Rotating_Rig/smart_frisbee_raw_flight_01_20261208_141037.csv" --plot-out sync_check.png
+```
+
