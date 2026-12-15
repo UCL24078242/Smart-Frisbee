@@ -1,0 +1,297 @@
+% =============================================================================
+% ESP32-PICO-V3-02 Firmware Flowchart (Frisbee_Sensor_V2.ino)
+% =============================================================================
+% Required preamble packages & TikZ libraries in project_report.tex:
+%   \usepackage{tikz}
+%   \usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds, calc}
+%
+% Include in project_report.tex where desired using:
+%   \input{esp32_firmware_flowchart}
+% =============================================================================
+
+\begin{figure}[!htbp]
+\centering
+%TC:ignore
+\resizebox{!}{0.76\textheight}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  >=Stealth,
+  % Node styles
+  startnode/.style={
+    rectangle, rounded corners=8pt, draw=blue!70!black, fill=blue!12,
+    thick, align=center, inner sep=5pt, minimum height=0.65cm,
+    font=\sffamily\scriptsize\bfseries
+  },
+  setupnode/.style={
+    rectangle, rounded corners=3pt, draw=teal!70!black, fill=teal!8,
+    thick, align=center, text width=3.35cm, minimum height=1.55cm, inner sep=4pt
+  },
+  procnode/.style={
+    rectangle, rounded corners=3pt, draw=blue!65!black, fill=blue!6,
+    thick, align=center, text width=8.60cm, inner sep=5pt
+  },
+  core0node/.style={
+    rectangle, rounded corners=4pt, dashed, draw=violet!75!black, fill=violet!8,
+    thick, align=center, text width=6.60cm, inner sep=5pt
+  },
+  decnode/.style={
+    diamond, aspect=2.6, draw=orange!80!black, fill=orange!10,
+    thick, align=center, inner sep=2pt,
+    font=\sffamily\fontsize{6.5}{7.5}\selectfont\bfseries
+  },
+  calnode/.style={
+    rectangle, rounded corners=3pt, draw=orange!75!black, fill=yellow!16,
+    thick, align=center, text width=4.55cm, inner sep=5pt
+  },
+  statenode/.style={
+    rectangle, rounded corners=4pt, draw=green!55!black, fill=green!8,
+    thick, align=center, minimum height=1.15cm, inner sep=4pt
+  },
+  groupbox/.style={
+    rectangle, rounded corners=5pt, draw=black!45, fill=black!3,
+    thick, inner sep=7pt
+  },
+  fsmgroup/.style={
+    rectangle, rounded corners=4pt, dashed, draw=green!45!black, fill=green!3,
+    thick, inner sep=7pt
+  },
+  hdr/.style={
+    font=\sffamily\scriptsize\bfseries, text=black!80, inner sep=1pt
+  },
+  arrow/.style={
+    ->, thick, draw=black!80, rounded corners=3pt
+  },
+  dasharrow/.style={
+    ->, thick, dashed, draw=black!75, rounded corners=3pt
+  },
+  lbl/.style={
+    font=\sffamily\fontsize{6.5}{7.5}\selectfont, fill=white, inner sep=1.5pt
+  }
+]
+
+  % ---------------------------------------------------------------------------
+  % 1. Start & setup() Band
+  % ---------------------------------------------------------------------------
+  \node[startnode] (start) at (0, 0)
+    {Power-On / Reset (\texttt{ESP32-PICO-V3-02})};
+
+  \node[hdr, below=0.55cm of start] (setup_hdr)
+    {\texttt{setup()} --- Hardware \& Middleware Initialisation};
+
+  \node[setupnode, below=0.20cm of setup_hdr, xshift=-1.95cm] (setup_buf)
+    {\textbf{PSRAM Buffer}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      \texttt{initFlightBuffer()}\\
+      $45{,}000 \times 24\,\text{B} \approx 1.08\,\text{MB}$\\
+      (2{,}000 heap fallback)}};
+
+  \node[setupnode, left=0.35cm of setup_buf] (setup_cal)
+    {\textbf{EEPROM Cal}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      \texttt{initCalibration()}\\
+      Load IMU biases \&\\
+      Mag ($\det(\mathbf{A}) > 0.05$)}};
+
+  \node[setupnode, right=0.35cm of setup_buf] (setup_i2c)
+    {\textbf{I\textsuperscript{2}C Auto-Detect}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      400\,kHz \texttt{Wire1} $\to$ \texttt{Wire}\\
+      Init \texttt{ICM-42686-P} \&\\
+      \texttt{MMC5983MA} (1\,kHz)}};
+
+  \node[setupnode, right=0.35cm of setup_i2c] (setup_ble)
+    {\textbf{BLE GATT v5}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      \texttt{initBLE()} (MTU 247)\\
+      \texttt{STATUS}, \texttt{DATA}, \texttt{CONTROL}\\
+      (\texttt{0x01}--\texttt{0x09}); Advertise}};
+
+  % ---------------------------------------------------------------------------
+  % 2. Core 0 Async BLE ISR (between setup() and loop())
+  % ---------------------------------------------------------------------------
+  \node[core0node, below=0.55cm of setup_i2c.south east, anchor=north] (core0)
+    {\textbf{Core 0: Async BLE \texttt{CONTROL} ISR}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      \texttt{onWrite()} validates \texttt{0x01}--\texttt{0x09} (53\,B \texttt{SET\_MAG\_CAL})}};
+
+  % ---------------------------------------------------------------------------
+  % 3. Core 1 Main Loop (loop())
+  % ---------------------------------------------------------------------------
+  \node[procnode, anchor=north] (service) at ($(setup_buf.center |- core0.south) + (-0.30, -1.30)$)
+    {\textbf{Housekeeping \& BLE Servicing}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      USB Serial cmds (\texttt{c,m,p,o,b,r,x}); BLE reconnect/adv.;\\
+      \texttt{processPendingBleCommands()}; \texttt{serviceMagCalStream()} ($\sim$33\,Hz);\\
+      \texttt{serviceBleDataTransfer()} (15\,ms chunks, $\le 9$ samples/pkt)}};
+
+  \node[hdr, anchor=west] (loop_hdr) at ($(service.north west) + (-0.95, 0.35)$)
+    {Core 1 Main Loop (\texttt{loop()})};
+
+  \node[decnode, below=0.65cm of service] (rate_gate)
+    {$\Delta t \ge 3333\,\mu\text{s}$?\\(300\,Hz gate)};
+
+  \node[procnode, below=0.65cm of rate_gate] (sample)
+    {\textbf{300\,Hz Sensor Acquisition (\texttt{sampleAndProcessTick})}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      Burst-read \texttt{ICM-42686-P} (14\,B: $\pm 16\,g$, $\pm 4000\,^\circ/\text{s}$) \& \texttt{MMC5983MA} (7\,B: 18-bit)}};
+
+  \node[decnode, below=0.65cm of sample] (cal_gate)
+    {Calibration\\mode active?};
+
+  \node[calnode, anchor=south west] (cal_imu) at ($(sample.east |- cal_gate.center) + (0.90, 0.25)$)
+    {\textbf{\texttt{CALIBRATING\_IMU} (\texttt{0x04}/\texttt{'c'})}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      450 still samples (1.5\,s); motion abort\\
+      Save biases to EEPROM $\to$ \texttt{IDLE}}};
+
+  \node[calnode, below=0.45cm of cal_imu] (cal_mag)
+    {\textbf{\texttt{CALIBRATING\_MAG} (\texttt{0x05}--\texttt{0x07})}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      Stream raw \texttt{0xFFFF} @ 33\,Hz\\
+      Apply 53\,B fit to EEPROM $\to$ \texttt{IDLE}}};
+
+  \node[procnode, below=0.70cm of cal_gate] (preprocess)
+    {\textbf{On-Device Calibration \& Gate Evaluation (Zero Post-Processing)}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      Apply EEPROM IMU biases \& Mag $\mathbf{A}(\mathbf{m}-\mathbf{b})$; pack 24\,B \texttt{RawTelemetrySample};\\
+      Motion trigger ($|\|\mathbf{a}\|-1g|>6.0\,\text{m/s}^2$ or $\|\boldsymbol{\omega}\|>120\,^\circ/\text{s}$, $\ge 50\,\text{ms}$) \&\\
+      Static gate ($<1.5\,\text{m/s}^2$, $<15\,^\circ/\text{s}$, $\|\Delta \mathbf{B}\|<5\,\mu\text{T}$)}};
+
+  % ---------------------------------------------------------------------------
+  % 4. Flight State Machine (5 States)
+  % ---------------------------------------------------------------------------
+  \path let \p1=(preprocess.south), \p2=(cal_mag.south) in
+    coordinate (fsm_top_ref) at (0, {min(\y1,\y2) - 0.85cm});
+
+  \node[hdr, anchor=north] (fsm_hdr) at (fsm_top_ref)
+    {Flight State Machine (\texttt{updateFlightStateMachine})};
+
+  \node[statenode, text width=3.15cm, below=0.35cm of fsm_hdr] (s_flight)
+    {\textbf{\texttt{IN\_FLIGHT}}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      Log 300\,Hz to PSRAM\\($\le 45{,}000$ samples)}};
+
+  \node[statenode, text width=3.05cm, left=2.40cm of s_flight] (s_idle)
+    {\textbf{\texttt{IDLE}}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      1.5\,s ring buffer\\($450 \times 24\,\text{B}$)}};
+
+  \node[statenode, text width=3.15cm, right=2.55cm of s_flight] (s_static)
+    {\textbf{\texttt{STATIC\_WAIT}}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      4.0\,s static timer\\($\le 150\,\text{ms}$ glitch tol.)}};
+
+  \node[statenode, text width=4.15cm, anchor=north] (s_xfer)
+    at ($(s_flight.south) + (-3.70, -2.15)$)
+    {\textbf{\texttt{TRANSFERRING}}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      Stream BLE \texttt{DATA}\\($\le 9 \times 24\,\text{B}$ / 15\,ms)}};
+
+  \node[statenode, text width=4.35cm, anchor=north] (s_ready)
+    at ($(s_flight.south) + (+3.90, -2.15)$)
+    {\textbf{\texttt{TRANSFER\_READY}}\\[2pt]
+     {\fontsize{6.5}{8}\selectfont
+      Hold PSRAM; notify \texttt{STATUS}}};
+
+  \path let \p1=(s_xfer.south), \p2=(s_ready.south) in
+    coordinate (ack_bus) at (0, {min(\y1,\y2) - 0.65cm});
+  \coordinate (fsm_bot_pad) at ($(ack_bus) + (0, -0.25)$);
+
+  % ---------------------------------------------------------------------------
+  % 5. Throttled Serial Output & Left Loop-Back Rail Anchor
+  % ---------------------------------------------------------------------------
+  \node[procnode, text width=11.8cm, below=0.80cm of fsm_bot_pad] (serial_out)
+    {\textbf{Throttled USB Serial Output} --- Mode 0: Monitor (10\,Hz) \textbar\ Mode 1: CSV (25\,Hz) \textbar\ Mode 2: Plotter (25\,Hz)};
+
+  \coordinate (loop_left_pad) at ([xshift=-0.75cm]s_idle.west);
+
+  % ---------------------------------------------------------------------------
+  % 6. Background Containers (fit)
+  % ---------------------------------------------------------------------------
+  \begin{scope}[on background layer]
+    \node[groupbox, fit=(setup_hdr)(setup_cal)(setup_buf)(setup_i2c)(setup_ble)] (setupbox) {};
+
+    \node[fsmgroup, fit=(fsm_hdr)(s_idle)(s_flight)(s_static)(s_xfer)(s_ready)(fsm_bot_pad)] (fsmbox) {};
+
+    \node[groupbox, fit=(loop_hdr)(loop_left_pad)(service)(rate_gate)(sample)(cal_gate)(cal_imu)(cal_mag)(preprocess)(fsmbox)(serial_out)] (loopbox) {};
+  \end{scope}
+
+  % ---------------------------------------------------------------------------
+  % 7. Arrows & Control Flow
+  % ---------------------------------------------------------------------------
+  % Start -> setup() -> loop()
+  \draw[arrow] (start.south) -- (setupbox.north);
+  \draw[arrow] (setupbox.south -| service.north) -- (service.north);
+
+  % Core 0 -> Core 1 spinlock handoff
+  \draw[dasharrow, violet!75!black]
+    ($(service.north |- core0.south) + (3.45, 0)$) --
+    node[lbl, pos=0.68, right, text=violet!75!black] {spinlock (\texttt{ble\_cmd\_mux})}
+    ($(service.north) + (3.45, 0)$);
+
+  % Main vertical backbone
+  \draw[arrow] (service.south) -- (rate_gate.north);
+  \draw[arrow] (rate_gate.west) -- node[lbl, above] {No}
+    ($(service.west |- rate_gate.west) + (-0.55, 0)$) |- ([yshift=-6pt]service.west);
+  \draw[arrow] (rate_gate.south) -- node[lbl, right] {Yes} (sample.north);
+  \draw[arrow] (sample.south) -- (cal_gate.north);
+
+  % Calibration branches
+  \coordinate (cal_split) at ($(sample.east |- cal_gate.center) + (0.45, 0)$);
+  \draw[arrow] (cal_gate.east) -- node[lbl, above] {Yes} (cal_split) |- (cal_imu.west);
+  \draw[arrow] (cal_split) |- (cal_mag.west);
+  \draw[arrow] (cal_gate.south) -- node[lbl, right] {No} (preprocess.north);
+
+  % Preprocessing -> FSM -> Serial Output -> Outer Loop-back
+  \draw[arrow] (preprocess.south) -- (preprocess.south |- fsmbox.north);
+  \draw[arrow] (serial_out.north |- fsmbox.south) -- (serial_out.north);
+  \draw[arrow] (serial_out.west) -- ($(s_idle.west |- serial_out.west) + (-0.55, 0)$)
+    |- ([yshift=6pt]service.west);
+
+  % FSM Top Row Transitions
+  \draw[arrow] (s_idle.east) --
+    node[lbl, above, yshift=2pt] {Motion $\ge$50\,ms}
+    node[lbl, below, yshift=-2pt] {Flush ring}
+    (s_flight.west);
+  \draw[arrow] ([yshift=6pt]s_flight.east) --
+    node[lbl, above] {Static $\ge$250\,ms}
+    ([yshift=6pt]s_static.west);
+  \draw[arrow] ([yshift=-6pt]s_static.west) --
+    node[lbl, below] {Motion / $>$150\,ms}
+    ([yshift=-6pt]s_flight.east);
+
+  % STATIC_WAIT -> TRANSFER_READY
+  \draw[arrow] ([xshift=-0.45cm]s_static.south) --
+    node[lbl, right] {Static $\ge$4.0\,s}
+    ($(s_static.south |- s_ready.north) + (-0.45, 0)$);
+
+  % TRANSFER_READY <-> TRANSFERRING
+  \draw[arrow] ([yshift=6pt]s_ready.west) --
+    node[lbl, above] {\texttt{0x01 START}}
+    ([yshift=6pt]s_xfer.east);
+  \draw[arrow] ([yshift=-6pt]s_xfer.east) --
+    node[lbl, below] {Done / \texttt{PAUSE} / Disc.}
+    ([yshift=-6pt]s_ready.west);
+
+  % Disjoint Center Transitions (Force Transfer vs Re-throw)
+  \draw[dasharrow] ([xshift=-0.75cm]s_flight.south) -- ++(0, -0.85) -|
+    node[lbl, pos=0.25, above] {\texttt{0x09 FORCE\_XFER}}
+    ([xshift=0.90cm]s_xfer.north);
+  \draw[arrow] ([xshift=-0.95cm]s_ready.north) -- ++(0, 0.85) -|
+    node[lbl, pos=0.25, above] {Motion (re-throw)}
+    ([xshift=0.75cm]s_flight.south);
+
+  % Bottom Bus: ACK_FLIGHT / CLEAR_BUFFER -> IDLE
+  \draw[arrow] (s_ready.south) -- (s_ready.south |- ack_bus)
+    -- ($(s_idle.south |- ack_bus) + (-0.85, 0)$)
+    -- ([xshift=-0.85cm]s_idle.south);
+  \draw[arrow] (s_xfer.south) -- (s_xfer.south |- ack_bus);
+  \node[lbl] at ($(s_xfer.south |- ack_bus)!0.5!(s_ready.south |- ack_bus)$)
+    {\texttt{0x02 ACK\_FLIGHT} / \texttt{0x08 CLEAR\_BUFFER} (clear PSRAM)};
+
+\end{tikzpicture}%
+}
+%TC:endignore
+\caption{Execution flowchart of the current ESP32-PICO-V3-02 firmware (\texttt{Frisbee\_Sensor\_V2.ino}), illustrating \texttt{setup()} initialisation, Core 0 BLE \texttt{CONTROL} interrupt handoff, deterministic 300\,Hz sampling and EEPROM calibration application, and the five-state flight logger state machine.}
+\label{fig:esp32_firmware_flowchart}
+\end{figure}

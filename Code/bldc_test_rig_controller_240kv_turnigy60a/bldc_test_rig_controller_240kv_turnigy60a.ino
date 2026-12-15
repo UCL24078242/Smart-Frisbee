@@ -96,6 +96,7 @@ volatile bool          newPulseDetected     = false;
 
 unsigned long lastCalcTimeMs = 0;
 float measuredRpm = 0.0f;
+bool csvLoggingMode = false;
 
 // Interrupt Service Routine: monitors both edges (CHANGE) to ensure the sensor
 // returns cleanly LOW for IR_MIN_CLEAR_US before counting the next HIGH pulse.
@@ -585,6 +586,7 @@ void printHelpMenu() {
   SERIAL_PRINTLN("    k          : Run Turnigy PLUSH-60A ESC Throttle Range Calibration");
   SERIAL_PRINTLN("    p / i / d  : Tune PID gains live (e.g. 'p0.12', 'i0.25', 'd0.0')");
   SERIAL_PRINTLN("    v<volts>   : Set power supply voltage (default 'v12.0', 2S-6S LiPo)");
+  SERIAL_PRINTLN("    l1 / l0    : Enable / disable machine-readable CSV telemetry (for Python logger)");
   SERIAL_PRINTLN("    s or 0     : EMERGENCY STOP motor immediately (1000 us)");
   SERIAL_PRINTLN("    h or ?     : Show this help menu");
   SERIAL_PRINTLN("================================================================\n");
@@ -631,6 +633,24 @@ void handleCommand(String line) {
     SERIAL_PRINTF("[MODE] Control Mode: %s\n",
                   closedLoopPidEnabled ? "CLOSED-LOOP (IR RPM Feedback Active)" : "OPEN-LOOP (240KV Feedforward)");
     updateDisplay();
+    return;
+  }
+
+  // Machine-readable CSV Logging Mode: l1 (on), l0 (off), or l (toggle)
+  if (cmd == 'l' || cmd == 'L') {
+    if (arg == "1") {
+      csvLoggingMode = true;
+    } else if (arg == "0") {
+      csvLoggingMode = false;
+    } else {
+      csvLoggingMode = !csvLoggingMode;
+    }
+    if (csvLoggingMode) {
+      SERIAL_PRINTLN("#CSV_HEADER,IR,pulse_time_us,period_us,total_count,instant_rpm,target_rpm,esc_pwm_us");
+      SERIAL_PRINTLN("#CSV_HEADER,STAT,now_ms,measured_rpm,target_rpm,esc_pwm_us,pid_int_us,total_count");
+    } else {
+      SERIAL_PRINTLN("[LOG] CSV logging mode: OFF");
+    }
     return;
   }
 
@@ -816,11 +836,24 @@ void loop() {
 
   // 3. Log immediate IR sensor pulse detections
   if (newPulseDetected) {
+    noInterrupts();
     newPulseDetected = false;
-    float instantRpm = (lastPulsePeriodUs > 0)
-                         ? (60000000.0f / ((float)lastPulsePeriodUs * (float)PULSES_PER_REV))
+    unsigned long snapPulseUs    = lastPulseTimeUs;
+    unsigned long snapPeriodUs   = lastPulsePeriodUs;
+    unsigned long snapTotalCount = totalPulseCount;
+    interrupts();
+
+    float instantRpm = (snapPeriodUs > 0)
+                         ? (60000000.0f / ((float)snapPeriodUs * (float)PULSES_PER_REV))
                          : 0.0f;
-    SERIAL_PRINTF("[IR HIGH] Total Count: %lu | Instant RPM: %.1f\n", totalPulseCount, instantRpm);
+    if (csvLoggingMode) {
+      SERIAL_PRINTF("IR,%lu,%lu,%lu,%.3f,%.2f,%.2f\n",
+                    snapPulseUs, snapPeriodUs, snapTotalCount,
+                    instantRpm, targetRpm, currentPulseUsFloat);
+    } else {
+      SERIAL_PRINTF("[IR HIGH] Total Count: %lu | Instant RPM: %.1f | t_us: %lu\n",
+                    snapTotalCount, instantRpm, snapPulseUs);
+    }
   }
 
   unsigned long nowMs = millis();
@@ -893,8 +926,13 @@ void loop() {
   if (nowMs - lastCalcTimeMs >= DISPLAY_UPDATE_MS) {
     lastCalcTimeMs = nowMs;
 
-    SERIAL_PRINTF("Measured RPM: %6.1f | Target RPM: %6.1f | ESC PWM: %6.1f us | Int: %+5.1f us | Count: %lu\n",
-                  measuredRpm, targetRpm, currentPulseUsFloat, pidIntegralUs, totalPulseCount);
+    if (csvLoggingMode) {
+      SERIAL_PRINTF("STAT,%lu,%.3f,%.2f,%.2f,%.2f,%lu\n",
+                    nowMs, measuredRpm, targetRpm, currentPulseUsFloat, pidIntegralUs, totalPulseCount);
+    } else {
+      SERIAL_PRINTF("Measured RPM: %6.1f | Target RPM: %6.1f | ESC PWM: %6.1f us | Int: %+5.1f us | Count: %lu\n",
+                    measuredRpm, targetRpm, currentPulseUsFloat, pidIntegralUs, totalPulseCount);
+    }
 
     updateDisplay();
   }

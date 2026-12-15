@@ -4,3 +4,6 @@ scipy>=1.13
 plotly>=5.22
 streamlit>=1.38
 matplotlib>=3.8
+# Hardware capture dependencies for rig_sync_logger.py
+pyserial>=3.5
+bleak>=0.22

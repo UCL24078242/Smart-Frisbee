@@ -1,0 +1,2 @@
+# Regenerate texcount word count before compiling on Overleaf
+system("texcount -1 -sum=1,0,0,0,0,0,0 -merge -q project_report.tex > project_report-words.sum");
