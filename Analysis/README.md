@@ -23,6 +23,22 @@ Or directly via Streamlit:
 Analysis/.venv/bin/streamlit run Analysis/app.py
 ```
 
+## Run the Rig Sync Logger in VS Code
+
+The workspace selects `Analysis/.venv` as its Python environment. Open **Run and
+Debug** and choose one of the **Rig Sync Logger** configurations:
+
+- **List Serial Ports** detects the LilyGO's serial port.
+- **Capture** prompts for the serial port, then starts a capture session.
+- **Sync CSVs** prompts for the rig and disc CSV paths.
+
+The environment needs the dependencies in `Analysis/requirements.txt`. To install
+them into the configured environment, run:
+
+```bash
+.\Analysis\.venv\Scripts\python.exe -m pip install -r Analysis\requirements.txt
+```
+
 ### Dashboard Tabs
 1. **Session Overview:** KPI cards (`Mean ± SD`), filterable per-throw summary table, distribution plots, and CSV/JSON exports.
 2. **Single-Throw & Raw Inspector:** Synced 4-panel throw deep-dive with shaded throw phases (`Wind-up`, `Flight`, `Impact`), a live **Manual Trim Slider** centered at Release (`t = 0`), and a Full Raw Recording Timeline inspector.
