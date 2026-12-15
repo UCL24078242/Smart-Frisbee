@@ -85,3 +85,32 @@ If you want to use the display:
 | **`l`** | `l` | Toggle between human-readable Dashboard and **Arduino Serial Plotter** format |
 | **`c`** | `c` | Interactive **ESC Endpoint Calibration** (`2000 µs` $\rightarrow$ `1000 µs`) |
 | **`h`** / **`?`** | `h` | Print the interactive help menu |
+
+---
+
+## 6. PC Serial Logger (CSV Recording)
+
+[`bldc_serial_logger.py`](./bldc_serial_logger.py) lets you record timestamped BLDC RPM telemetry to a CSV file while still sending interactive motor commands (`500`, `1500`, `v6.0`, `s`, `c`, `h`, etc.) from the same terminal (close the Arduino Serial Monitor first so the COM port is free).
+
+### Prerequisites
+
+```bash
+pip install pyserial
+```
+
+### Usage
+
+```bash
+# Auto-detect the LilyGO ESP32-S3 port and log to bldc_rpm_log_YYYYMMDD_HHMMSS.csv
+python bldc_serial_logger.py
+
+# List available serial ports
+python bldc_serial_logger.py --list-ports
+
+# Specify port, output file, only log 4 Hz telemetry, and stop motor on exit
+python bldc_serial_logger.py --port COM3 --output rig_run_01.csv --telemetry-only --stop-on-exit
+```
+
+- **Interactive control:** Type any firmware command (`500`, `1500`, `v6.0`, `c`, `s`, `h`, etc.) directly in the logger terminal and press **Enter**. Every command sent is recorded as a `command` row in the CSV timeline. Type `quit`/`exit` or press `Ctrl+C` to stop logging.
+- **Pulse display:** By default (`--quiet-pulses`), per-revolution `[IR HIGH]` lines are still logged to CSV (unless `--telemetry-only` is passed) without flooding the terminal. Pass `--no-quiet-pulses` to print them live.
+
