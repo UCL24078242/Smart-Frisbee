@@ -1,0 +1,49 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Rig Sync Logger: List Serial Ports",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/Analysis/rig_sync_logger.py",
+      "args": ["list-ports"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Rig Sync Logger: Capture",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/Analysis/rig_sync_logger.py",
+      "args": ["capture", "--port", "${input:rigSerialPort}"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Rig Sync Logger: Sync CSVs",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/Analysis/rig_sync_logger.py",
+      "args": ["sync", "--rig", "${input:rigCsvPath}", "--disc", "${input:discCsvPath}"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "rigSerialPort",
+      "type": "promptString",
+      "description": "Serial port for the LilyGO rig (for example COM5)"
+    },
+    {
+      "id": "rigCsvPath",
+      "type": "promptString",
+      "description": "Path to the rig_log CSV"
+    },
+    {
+      "id": "discCsvPath",
+      "type": "promptString",
+      "description": "Path to the disc telemetry CSV"
+    }
+  ]
+}

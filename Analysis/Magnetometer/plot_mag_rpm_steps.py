@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 from scipy import signal as sp_signal
 
-DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "Data Collection"
+DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent.parent / "Data Collection"
 REQUIRED_COLUMNS: tuple[str, ...] = ("timestamp_ms", "mx_ut", "my_ut")
 ALL_FOLDERS_LABEL = "All folders"
 
